@@ -483,7 +483,6 @@ func TestGetChangeRevision_Incremental_NoRelevantChange(t *testing.T) {
 	assert.Equal(t, []string{"depth:50"}, repo.fetches)
 }
 
-/*
 // TestGetChangeRevision_Incremental_RangeCrossingBoundary covers a range whose
 // both ends are available while a commit of it still sits below the boundary
 // of the fetched history, which a merge of an older branch can cause. Such a
@@ -504,8 +503,7 @@ func TestGetChangeRevision_Incremental_RangeCrossingBoundary(t *testing.T) {
 	assert.Equal(t, testSHA(30), response.Revision)
 	assert.Equal(t, []string{"depth:50", "depth:150"}, repo.fetches,
 		"the range reaching the boundary has to be fetched further before it is examined")
-                }
-*/
+}
 
 func TestGetChangeRevision_Incremental_CompleteHistoryIsNotTruncated(t *testing.T) {
 	repo := newFakeRepo(t, 100, map[int][]string{5: {appFile}})
@@ -930,6 +928,32 @@ func localRepoIsShallow(t *testing.T, service *Service, repoURL string) bool {
 	return runGit(t, path, "rev-parse", "--is-shallow-repository") == "true"
 }
 
+// TestGetChangeRevision_RealRepo covers several consequentive
+// on the same repo
+func TestGetChangeRevision_RealRepo_Consequentive(t *testing.T) {
+	origin, shas := createGitRepo(t, 60, map[int]bool{3: true})
+	service := newRealGitService(t, IncrementalFetchOptions{
+		Enabled:      true,
+		InitialDepth: 2,
+		BatchDepth:   2,
+		MaxDepth:     DefaultIncrementalFetchMaxDepth,
+		Budget:       DefaultIncrementalFetchBudget,
+		OnExhaustion: ExhaustionError,
+	})
+
+	previous := []int{20, 30, 50, 55}
+	responses := make([]*apiclient.ChangeRevisionResponse, len(previous))
+	errs := make([]error, len(previous))
+	for i, distance := range previous {
+		responses[i], errs[i] = service.GetChangeRevision(context.Background(),
+			realGitRequest(origin, shas[0], shas[distance]))
+	}
+	for i := range previous {
+		require.NoError(t, errs[i])
+		assert.Equal(t, shas[3], responses[i].Revision)
+	}
+}
+
 // TestGetChangeRevision_RealRepo_Concurrent covers several applications of one
 // repository whose searches deepen the same local history at the same time.
 // git refuses two fetches that change the window of a repository at once, so
@@ -946,7 +970,6 @@ func TestGetChangeRevision_RealRepo_Concurrent(t *testing.T) {
 	})
 
 	previous := []int{20, 30, 50, 55}
-	// previous := []int{20}
 	responses := make([]*apiclient.ChangeRevisionResponse, len(previous))
 	errs := make([]error, len(previous))
 	var wg sync.WaitGroup
@@ -960,83 +983,6 @@ func TestGetChangeRevision_RealRepo_Concurrent(t *testing.T) {
 	}
 	wg.Wait()
 
-	for i := range previous {
-		require.NoError(t, errs[i])
-		assert.Equal(t, shas[3], responses[i].Revision)
-	}
-}
-
-func TestGetChangeRevision_RealRepoX(t *testing.T) {
-	origin, shas := createGitRepo(t, 6, map[int]bool{3: true})
-	service := newRealGitService(t, IncrementalFetchOptions{
-		Enabled:      true,
-		InitialDepth: 2,
-		BatchDepth:   2,
-		MaxDepth:     DefaultIncrementalFetchMaxDepth,
-		Budget:       DefaultIncrementalFetchBudget,
-		OnExhaustion: ExhaustionError,
-	})
-
-	// previous := []int{20, 30, 50, 55}
-	previous := []int{5}
-	responses := make([]*apiclient.ChangeRevisionResponse, len(previous))
-	errs := make([]error, len(previous))
-	for i, distance := range previous {
-		responses[i], errs[i] = service.GetChangeRevision(context.Background(),
-			realGitRequest(origin, shas[0], shas[distance]))
-	}
-	for i := range previous {
-		require.NoError(t, errs[i])
-		assert.Equal(t, shas[3], responses[i].Revision)
-	}
-}
-
-func TestGetChangeRevision_RealRepo1(t *testing.T) {
-	// logrus.SetLevel(logrus.DebugLevel)
-	origin, shas := createGitRepo(t, 6, map[int]bool{3: true})
-	service := newRealGitService(t, IncrementalFetchOptions{
-		Enabled:      true,
-		InitialDepth: 2,
-		BatchDepth:   3,
-		MaxDepth:     DefaultIncrementalFetchMaxDepth,
-		Budget:       DefaultIncrementalFetchBudget,
-		OnExhaustion: ExhaustionError,
-	})
-
-	// previous := []int{20, 30, 50, 55}
-	previous := []int{5}
-	responses := make([]*apiclient.ChangeRevisionResponse, len(previous))
-	errs := make([]error, len(previous))
-	for i, distance := range previous {
-		responses[i], errs[i] = service.GetChangeRevision(context.Background(),
-			realGitRequest(origin, shas[0], shas[distance]))
-	}
-	for i := range previous {
-		require.NoError(t, errs[i])
-		assert.Equal(t, shas[3], responses[i].Revision)
-	}
-}
-
-func TestGetChangeRevision_RealRepo2(t *testing.T) {
-	// logrus.SetLevel(logrus.DebugLevel)
-	origin, shas := createGitRepo(t, 6, map[int]bool{3: true})
-	service := newRealGitService(t, IncrementalFetchOptions{
-		Enabled:      true,
-		InitialDepth: 2,
-		BatchDepth:   2,
-		MaxDepth:     DefaultIncrementalFetchMaxDepth,
-		Budget:       DefaultIncrementalFetchBudget,
-		OnExhaustion: ExhaustionError,
-	})
-
-	// previous := []int{20, 30, 50, 55}
-	previous := []int{5}
-	responses := make([]*apiclient.ChangeRevisionResponse, len(previous))
-	errs := make([]error, len(previous))
-	for i, distance := range previous {
-		responses[i], errs[i] = service.GetChangeRevision(context.Background(),
-			realGitRequest(origin, shas[0], shas[distance]))
-	}
 	for i := range previous {
 		require.NoError(t, errs[i])
 		assert.Equal(t, shas[3], responses[i].Revision)
