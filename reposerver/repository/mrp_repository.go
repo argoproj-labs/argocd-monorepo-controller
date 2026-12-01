@@ -178,6 +178,24 @@ func (s *Service) GetChangeRevision(ctx context.Context, request *apiclient.Chan
 
 // changeRevisionSearch is a single search for the commit that changed the
 // manifests of one application source between two revisions.
+//
+// Searches for the same current revision of one repository run concurrently,
+// because the repository lock admits them together, and they share the local
+// repository the history is fetched into. Two locks of the service keep them
+// apart, and are always taken in this order:
+//
+//   - repoLock, for the whole request, which keeps searches for a different
+//     revision of the same repository out.
+//   - fetchLock, which guards the history that is on disk. A fetch that
+//     changes it holds the write side (fetchFullHistory, extendWindow),
+//     everything that reads it holds the read side (localHistoryState,
+//     tryWindow, answerFromRange), so that no fetch can move the boundary of
+//     the fetched history while a search reads or walks it.
+//
+// The read side must not be held while the write side is taken: a read lock
+// cannot be upgraded. Taking the write side while another search holds the
+// read side is what makes a fetch wait, which is the point, so the read side
+// is released before a fetch and the state is read again afterwards.
 type changeRevisionSearch struct {
 	service   *Service
 	logCtx    *log.Entry
@@ -230,25 +248,46 @@ func (c *changeRevisionSearch) incremental(ctx context.Context) (*apiclient.Chan
 	}
 	defer io.Close(closer)
 
-	shallow, err := c.gitClient.IsShallow()
+	shallow, hasCommits, err := c.localHistoryState()
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "unable to check whether git repo %s is shallow: %v", c.repo.Repo, err)
+		return nil, err
 	}
-	if !shallow {
-		hasCommits, err := c.gitClient.HasCommits()
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "unable to check the history of git repo %s: %v", c.repo.Repo, err)
-		}
-		if hasCommits {
-			// The repository already holds the complete history. Fetching it
-			// transfers only the objects that are new, while truncating it to
-			// a window would hide history that is already on disk behind a
-			// graft and make `git rev-list` stop there.
-			c.logCtx.Info("local repository holds the complete history, calculating the change revision without a window")
-			return c.answerFromCompleteHistory()
-		}
+	if !shallow && hasCommits {
+		// The repository already holds the complete history. Fetching it
+		// transfers only the objects that are new, while truncating it to a
+		// window would hide history that is already on disk behind a graft
+		// and make `git rev-list` stop there.
+		c.logCtx.Info("local repository holds the complete history, calculating the change revision without a window")
+		return c.answerFromCompleteHistory()
 	}
 	return c.window(ctx)
+}
+
+// localHistoryState reports how much of the history the local repository
+// holds: whether it is truncated, and whether it holds any commit at all. The
+// two are read as one state, with no fetch running in between.
+//
+// It takes the read side of the fetch lock, so it must not be called by code
+// that holds the write side: fetchFullHistory and extendWindow read the state
+// they need directly instead.
+func (c *changeRevisionSearch) localHistoryState() (shallow bool, hasCommits bool, err error) {
+	root := c.gitClient.Root()
+	c.service.fetchLock.RLock(root)
+	defer c.service.fetchLock.RUnlock(root)
+
+	shallow, err = c.gitClient.IsShallow()
+	if err != nil {
+		return false, false, status.Errorf(codes.Internal, "unable to check whether git repo %s is shallow: %v", c.repo.Repo, err)
+	}
+	if shallow {
+		// Only a fetched history can be truncated.
+		return true, true, nil
+	}
+	hasCommits, err = c.gitClient.HasCommits()
+	if err != nil {
+		return false, false, status.Errorf(codes.Internal, "unable to check the history of git repo %s: %v", c.repo.Repo, err)
+	}
+	return false, hasCommits, nil
 }
 
 // window searches the history of the current revision for the change
@@ -306,7 +345,18 @@ func (c *changeRevisionSearch) window(ctx context.Context) (*apiclient.ChangeRev
 // then reports whether fetching more of the history can still help.
 // available is the number of commits of the history of the current revision
 // that the search could look at.
+//
+// The whole attempt reads the fetched history under the read side of the fetch
+// lock, from the boundary it reads first to the last commit it examines. The
+// boundary tells which commits cannot be examined, because git reports no
+// changed files for a commit whose parents are missing, and a fetch that moved
+// the boundary meanwhile would turn that reading into a commit that changed
+// nothing, which is a wrong change revision rather than a retry.
 func (c *changeRevisionSearch) tryWindow() (response *apiclient.ChangeRevisionResponse, available int, deeper bool, err error) {
+	root := c.gitClient.Root()
+	c.service.fetchLock.RLock(root)
+	defer c.service.fetchLock.RUnlock(root)
+
 	boundaries, err := c.gitClient.ShallowBoundaries()
 	if err != nil {
 		return nil, 0, false, status.Errorf(codes.Internal, "unable to read the boundary of the fetched history of repo %s: %v", c.repo.Repo, err)
@@ -413,7 +463,17 @@ func (c *changeRevisionSearch) tryWindow() (response *apiclient.ChangeRevisionRe
 // answerFromRange lists the revisions between the previous and the current
 // revision and answers the search from them. The previous revision has to be
 // available locally.
+//
+// The range is listed and examined under the read side of the fetch lock, so
+// that no fetch truncates the history while the range is taken for complete.
+// A range listed from a truncated history holds only the part of itself that
+// is on disk, and useCache writes it to the cache the whole installation
+// shares.
 func (c *changeRevisionSearch) answerFromRange(useCache bool) (*apiclient.ChangeRevisionResponse, error) {
+	root := c.gitClient.Root()
+	c.service.fetchLock.RLock(root)
+	defer c.service.fetchLock.RUnlock(root)
+
 	revisions, err := c.listRevisionsBetween(c.previous, c.target, useCache)
 	if err != nil {
 		return nil, err

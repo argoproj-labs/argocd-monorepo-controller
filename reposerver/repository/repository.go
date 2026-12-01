@@ -81,10 +81,17 @@ type Service struct {
 	// ociPaths           utilio.TempPaths
 	gitRepoInitializer func(rootPath string) goio.Closer
 	repoLock           *repositoryLock
-	// fetchLock serializes the git fetches of a single local repository. The
-	// repository lock lets requests for the same revision run concurrently,
-	// and git refuses two fetches that change the window of one repository at
-	// the same time.
+	// fetchLock guards the history that is fetched into a single local
+	// repository. The repository lock lets requests for the same revision run
+	// concurrently, and git refuses two fetches that change the window of one
+	// repository at the same time.
+	//
+	// A fetch that changes the fetched history holds the write side. Reading
+	// or walking that history holds the read side, so that the boundary of
+	// the window cannot move under a reader: a commit whose parents a fetch
+	// has not brought yet reports no changed files, which a change revision
+	// search must not mistake for a commit that changed nothing. See
+	// changeRevisionSearch for the order the locks are taken in.
 	fetchLock argosync.KeyLock
 	cache     *cache.Cache
 	// parallelismLimitSemaphore *semaphore.Weighted

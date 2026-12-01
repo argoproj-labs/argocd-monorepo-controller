@@ -55,6 +55,9 @@ type fakeRepo struct {
 	// the boundary of the fetched history although both ends of the range are
 	// available.
 	rangeHook func(linear []string) []string
+	// onDiff, when set, runs on every read of the changed files of a commit,
+	// which happens while the search walks the fetched history.
+	onDiff func()
 	// completeAfterWalk models a concurrent request for another application
 	// of the same repository fetching the complete history while this search
 	// walks its window: the history is completed as soon as the search has
@@ -210,6 +213,9 @@ func (r *fakeRepo) register(client *gitmocks.Client, root string) {
 	})
 	client.EXPECT().DiffTree(mock.Anything).RunAndReturn(func(revision string) ([]string, error) {
 		r.diffed[revision]++
+		if r.onDiff != nil {
+			r.onDiff()
+		}
 		// A commit at the boundary of a shallow history has no parent
 		// locally, so git reports no changed files for it.
 		if revision == r.boundary() {
@@ -333,6 +339,55 @@ func TestGetChangeRevision_Incremental_WindowOfAnotherSearch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, testSHA(450), response.Revision)
 	assert.Equal(t, []string{"depth:500"}, repo.fetches)
+}
+
+// TestGetChangeRevision_Incremental_WalkBlocksFetches pins what keeps a
+// search from reading a history that changes under it: while it walks the
+// fetched history, no fetch of the same local repository may run. A fetch
+// moves the boundary of the window, and git reports no changed files for a
+// commit at the boundary, so a boundary that moves mid-walk turns a commit
+// that changed the application into one that changed nothing.
+func TestGetChangeRevision_Incremental_WalkBlocksFetches(t *testing.T) {
+	repo := newFakeRepo(t, 1000, map[int][]string{10: {appFile}})
+	service := newTestService(t, repo, incrementalOptions())
+	// newTestService gives the service and the git client mock the same root.
+	root := service.rootDir
+
+	var (
+		started  sync.WaitGroup
+		finished sync.WaitGroup
+		once     sync.Once
+		fetching = make(chan struct{})
+	)
+	started.Add(1)
+	finished.Add(1)
+	repo.onDiff = func() {
+		once.Do(func() {
+			// A fetch of the same repository, the way a request for another
+			// application of it runs one.
+			go func() {
+				defer finished.Done()
+				started.Done()
+				service.fetchLock.Lock(root)
+				close(fetching)
+				service.fetchLock.Unlock(root)
+			}()
+			started.Wait()
+			select {
+			case <-fetching:
+				t.Error("a fetch of the repository ran while the search was walking its fetched history")
+			case <-time.After(100 * time.Millisecond):
+			}
+		})
+	}
+
+	response, err := service.GetChangeRevision(context.Background(), changeRevisionRequest(testSHA(0), testSHA(900)))
+	require.NoError(t, err)
+	assert.Equal(t, testSHA(10), response.Revision)
+
+	// The fetch gets its turn once the search has let go of the history.
+	finished.Wait()
+	<-fetching
 }
 
 // TestGetChangeRevision_Incremental_HistoryCompletedMeanwhile covers a
