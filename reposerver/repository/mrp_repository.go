@@ -245,10 +245,7 @@ func (c *changeRevisionSearch) incremental(ctx context.Context) (*apiclient.Chan
 			// a window would hide history that is already on disk behind a
 			// graft and make `git rev-list` stop there.
 			c.logCtx.Info("local repository holds the complete history, calculating the change revision without a window")
-			if err := c.fetchFullHistory(); err != nil {
-				return nil, err
-			}
-			return c.answerFromRange(true)
+			return c.answerFromCompleteHistory()
 		}
 	}
 	return c.window(ctx)
@@ -287,8 +284,19 @@ func (c *changeRevisionSearch) window(ctx context.Context) (*apiclient.ChangeRev
 		case !time.Now().Before(deadline):
 			return c.exhausted(fmt.Sprintf("its time budget of %v", opts.Budget))
 		}
-		if err := c.extendWindow(); err != nil {
+		complete, err := c.extendWindow()
+		if err != nil {
 			return nil, err
+		}
+		if complete {
+			// The window cannot be extended because there is nothing left to
+			// fetch a window of: a concurrent request for another application
+			// of the same repository has fetched the complete history while
+			// this search was walking. The search continues the way it would
+			// have started had the history been complete from the beginning.
+			c.logCtx.Infof("the complete history of repo %s became available while the incremental search was running, calculating the change revision from it",
+				c.repo.Repo)
+			return c.answerFromCompleteHistory()
 		}
 	}
 }
@@ -513,15 +521,24 @@ func (c *changeRevisionSearch) exhausted(reason string) (*apiclient.ChangeRevisi
 			Revision: c.target,
 		}, nil
 	case ExhaustionFullFetch:
-		if err := c.fetchFullHistory(); err != nil {
-			return nil, err
-		}
-		return c.answerFromRange(true)
+		return c.answerFromCompleteHistory()
 	default:
 		return nil, status.Errorf(codes.Internal,
 			"the incremental search for the change revision of repo %s between revisions %s and %s reached %s",
 			c.repo.Repo, c.previous, c.target, reason)
 	}
+}
+
+// answerFromCompleteHistory calculates the change revision from the complete
+// history of the repository, fetching whatever of it is still missing. It is
+// what the search falls back on whenever a window cannot answer, and what it
+// does from the start when the local repository holds the complete history
+// anyway.
+func (c *changeRevisionSearch) answerFromCompleteHistory() (*apiclient.ChangeRevisionResponse, error) {
+	if err := c.fetchFullHistory(); err != nil {
+		return nil, err
+	}
+	return c.answerFromRange(true)
 }
 
 // fetchFullHistory brings the complete history of the repository, undoing the
@@ -552,8 +569,10 @@ func (c *changeRevisionSearch) fetchFullHistory() error {
 	return nil
 }
 
-// extendWindow fetches more of the history of the repository.
-func (c *changeRevisionSearch) extendWindow() error {
+// extendWindow fetches more of the history of the repository. It reports
+// whether the local repository turned out to hold the complete history
+// already, in which case there is no window left to extend.
+func (c *changeRevisionSearch) extendWindow() (complete bool, err error) {
 	s := c.service
 	opts := s.initConstants.IncrementalFetch
 	root := c.gitClient.Root()
@@ -565,7 +584,7 @@ func (c *changeRevisionSearch) extendWindow() error {
 	// another application of the same repository may have fetched meanwhile.
 	shallow, err := c.gitClient.IsShallow()
 	if err != nil {
-		return status.Errorf(codes.Internal, "unable to check whether git repo %s is shallow: %v", c.repo.Repo, err)
+		return false, status.Errorf(codes.Internal, "unable to check whether git repo %s is shallow: %v", c.repo.Repo, err)
 	}
 
 	depth := opts.InitialDepth
@@ -582,20 +601,42 @@ func (c *changeRevisionSearch) extendWindow() error {
 		// already fetched.
 		current, err := c.currentDepth()
 		if err != nil {
-			return err
+			return false, err
 		}
 		depth = max(current, c.depth) + opts.BatchDepth
+	} else {
+		// A repository that is not shallow either holds the complete history
+		// or has not been fetched at all yet, and the difference decides
+		// whether a window may be fetched at all. The search reaches this
+		// only after it has seen a history that could still grow, so a
+		// complete one is the work of a concurrent request for another
+		// application of the same repository, which has fetched all of it
+		// while this search was walking its window.
+		//
+		// Such a history must not be truncated to a window: the depth of a
+		// fetch is absolute, so the fetch would discard the history the other
+		// request has just paid for, hide the commits a concurrent search is
+		// walking behind a graft, and leave this search to fetch all of it
+		// again, which is how a repository ends up fetched in full over and
+		// over.
+		hasCommits, err := c.gitClient.HasCommits()
+		if err != nil {
+			return false, status.Errorf(codes.Internal, "unable to check the history of git repo %s: %v", c.repo.Repo, err)
+		}
+		if hasCommits {
+			return true, nil
+		}
 	}
 
 	start := time.Now()
 	c.logCtx.Infof("fetching the history of repo %s to a depth of %d commits", c.repo.Repo, depth)
 	if err := c.gitClient.FetchShallow(depth); err != nil {
 		s.metricsServer.IncGitFetchFail(root, c.target)
-		return status.Errorf(codes.Internal, "failed to fetch the history of repo %s: %v", c.repo.Repo, err)
+		return false, status.Errorf(codes.Internal, "failed to fetch the history of repo %s: %v", c.repo.Repo, err)
 	}
 	c.depth = depth
 	c.logCtx.Debugf("fetched the history of repo %s in %v", c.repo.Repo, time.Since(start))
-	return nil
+	return false, nil
 }
 
 // currentDepth is the depth of the history of the current revision that the

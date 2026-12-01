@@ -55,6 +55,12 @@ type fakeRepo struct {
 	// the boundary of the fetched history although both ends of the range are
 	// available.
 	rangeHook func(linear []string) []string
+	// completeAfterWalk models a concurrent request for another application
+	// of the same repository fetching the complete history while this search
+	// walks its window: the history is completed as soon as the search has
+	// listed the commits it holds, so that the search decides how deep to
+	// fetch next against a repository that is not shallow any more.
+	completeAfterWalk bool
 	// unreachable holds the revisions whose commit is in the local repository
 	// while the commits that connect them to the tip are not. An earlier,
 	// shallower window of a repository that has grown by more commits than
@@ -171,6 +177,9 @@ func (r *fakeRepo) register(client *gitmocks.Client, root string) {
 		window := r.commits[idx:r.fetched]
 		if limit > 0 && len(window) > limit {
 			window = window[:limit]
+		}
+		if r.completeAfterWalk {
+			r.fetched = len(r.commits)
 		}
 		// The history of this repository is linear, so its depth is the
 		// number of its commits.
@@ -324,6 +333,27 @@ func TestGetChangeRevision_Incremental_WindowOfAnotherSearch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, testSHA(450), response.Revision)
 	assert.Equal(t, []string{"depth:500"}, repo.fetches)
+}
+
+// TestGetChangeRevision_Incremental_HistoryCompletedMeanwhile covers a
+// complete history that a concurrent request for another application of the
+// same repository fetches while this search is walking its window. The depth
+// of a fetch is absolute, so asking for a window of such a history would
+// truncate it, discard the history the other request has just paid for, and
+// leave this search to fetch all of it again. The search answers from the
+// complete history instead.
+func TestGetChangeRevision_Incremental_HistoryCompletedMeanwhile(t *testing.T) {
+	repo := newFakeRepo(t, 1000, map[int][]string{450: {appFile}})
+	repo.completeAfterWalk = true
+	service := newTestService(t, repo, incrementalOptions())
+
+	// The change is far below the first window, so the search would ask for a
+	// deeper one if the history had stayed truncated.
+	response, err := service.GetChangeRevision(context.Background(), changeRevisionRequest(testSHA(0), testSHA(900)))
+	require.NoError(t, err)
+	assert.Equal(t, testSHA(450), response.Revision)
+	assert.Equal(t, []string{"depth:50", "fetch:"}, repo.fetches,
+		"the search must not ask for a window of a history that is complete, only fetch what is new")
 }
 
 // TestGetChangeRevision_Incremental_PreviousRevisionUnreachable covers a
