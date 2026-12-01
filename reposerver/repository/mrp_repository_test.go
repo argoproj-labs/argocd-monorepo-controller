@@ -188,7 +188,7 @@ func (r *fakeRepo) register(client *gitmocks.Client, root string) {
 		// number of its commits.
 		return append([]string(nil), window...), len(window), nil
 	})
-	client.EXPECT().ListRevisions(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(func(previous string, target string, useCache bool) ([]string, error) {
+	client.EXPECT().ListRevisions(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(func(previous string, target string, _ bool) ([]string, error) {
 		previousIdx, targetIdx := r.index(previous), r.index(target)
 		if !r.present(previous) {
 			return nil, errors.New("unknown revision " + previous)
@@ -686,9 +686,7 @@ func runGit(t *testing.T, dir string, args ...string) string {
 // repository and the SHAs of its commits, the tip first.
 func createGitRepo(t *testing.T, commits int, appCommits map[int]bool) (string, []string) {
 	t.Helper()
-	//origin := t.TempDir()
-	origin, err := os.MkdirTemp(os.TempDir(), "realrepo_")
-	assert.NoError(t, err, "create temp dir")
+	origin := t.TempDir()
 	runGit(t, origin, "init", "--initial-branch=master")
 	runGit(t, origin, "config", "user.email", "test@example.com")
 	runGit(t, origin, "config", "user.name", "test")
@@ -724,9 +722,7 @@ func addGitCommits(t *testing.T, origin string, commits int, appCommits map[int]
 // newRealGitService returns a service that works on real git repositories.
 func newRealGitService(t *testing.T, opts IncrementalFetchOptions) *Service {
 	t.Helper()
-	//root := t.TempDir()
-	root, err := os.MkdirTemp(os.TempDir(), "clonedrepo_")
-	assert.NoError(t, err, "create temp dir")
+	root := t.TempDir()
 	restoreTempDirPermissions(t, root)
 	return NewService(metrics.NewMetricsServer(), nil, RepoServerInitConstants{
 		IncrementalFetch: opts,
@@ -950,7 +946,7 @@ func TestGetChangeRevision_RealRepo_Concurrent(t *testing.T) {
 	})
 
 	previous := []int{20, 30, 50, 55}
-	//previous := []int{20}
+	// previous := []int{20}
 	responses := make([]*apiclient.ChangeRevisionResponse, len(previous))
 	errs := make([]error, len(previous))
 	var wg sync.WaitGroup
@@ -981,7 +977,7 @@ func TestGetChangeRevision_RealRepoX(t *testing.T) {
 		OnExhaustion: ExhaustionError,
 	})
 
-	//previous := []int{20, 30, 50, 55}
+	// previous := []int{20, 30, 50, 55}
 	previous := []int{5}
 	responses := make([]*apiclient.ChangeRevisionResponse, len(previous))
 	errs := make([]error, len(previous))
@@ -996,7 +992,7 @@ func TestGetChangeRevision_RealRepoX(t *testing.T) {
 }
 
 func TestGetChangeRevision_RealRepo1(t *testing.T) {
-	//logrus.SetLevel(logrus.DebugLevel)
+	// logrus.SetLevel(logrus.DebugLevel)
 	origin, shas := createGitRepo(t, 6, map[int]bool{3: true})
 	service := newRealGitService(t, IncrementalFetchOptions{
 		Enabled:      true,
@@ -1007,7 +1003,7 @@ func TestGetChangeRevision_RealRepo1(t *testing.T) {
 		OnExhaustion: ExhaustionError,
 	})
 
-	//previous := []int{20, 30, 50, 55}
+	// previous := []int{20, 30, 50, 55}
 	previous := []int{5}
 	responses := make([]*apiclient.ChangeRevisionResponse, len(previous))
 	errs := make([]error, len(previous))
@@ -1022,7 +1018,7 @@ func TestGetChangeRevision_RealRepo1(t *testing.T) {
 }
 
 func TestGetChangeRevision_RealRepo2(t *testing.T) {
-	//logrus.SetLevel(logrus.DebugLevel)
+	// logrus.SetLevel(logrus.DebugLevel)
 	origin, shas := createGitRepo(t, 6, map[int]bool{3: true})
 	service := newRealGitService(t, IncrementalFetchOptions{
 		Enabled:      true,
@@ -1033,7 +1029,7 @@ func TestGetChangeRevision_RealRepo2(t *testing.T) {
 		OnExhaustion: ExhaustionError,
 	})
 
-	//previous := []int{20, 30, 50, 55}
+	// previous := []int{20, 30, 50, 55}
 	previous := []int{5}
 	responses := make([]*apiclient.ChangeRevisionResponse, len(previous))
 	errs := make([]error, len(previous))

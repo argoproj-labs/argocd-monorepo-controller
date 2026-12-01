@@ -385,7 +385,7 @@ func (c *changeRevisionSearch) tryWindow() (response *apiclient.ChangeRevisionRe
 	// Once the previous revision is on disk, the range between the revisions
 	// is known and the search is the same as the one without a window.
 	if c.gitClient.IsRevisionPresent(c.previous) {
-		//if _, ok := boundary[c.previous] ; ok {
+		// if _, ok := boundary[c.previous] ; ok {
 		//
 		//}
 		revisions, err := c.listRevisionsBetween(c.previous, c.target, false)
@@ -503,7 +503,7 @@ func (c *changeRevisionSearch) answerFromRevisions(revisions []string) (*apiclie
 	}, nil
 }
 
-//func (c *changeRevisionSearch) listRevisions() ([]string, error) {
+// func (c *changeRevisionSearch) listRevisions() ([]string, error) {
 //	return c.listRevisionsBetween(c.previous, c.target, false)
 //}
 
@@ -538,7 +538,6 @@ func (c *changeRevisionSearch) listRevisionsBetween(previous string, target stri
 // branch reaches is therefore examined like any other.
 func (c *changeRevisionSearch) scan(revisions []string, boundary map[string]bool) (string, bool, error) {
 	for _, revision := range revisions {
-
 		if boundary[revision] {
 			c.logCtx.Debugf("revision '%s' is at the boundary of the fetched history and cannot be examined", revision)
 			return "", false, nil
