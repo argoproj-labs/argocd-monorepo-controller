@@ -30,9 +30,14 @@ The item is **not shown at all** for Applications without the
 ### Commit links
 
 Revisions link to the commit in the repository, using the same logic
-as Argo CD's own panels, so only GitHub, `gitlab.com`,`bitbucket.org`
-and Bitbucket Server are supported.  On any other host the revision is
-shown as plain text. 
+as Argo CD's own panels. GitHub, `gitlab.com`, `bitbucket.org`,
+Bitbucket Server and Azure DevOps (HTTPS, SSH and legacy Visual Studio
+repository URLs) are supported. On other hosts the revision is shown
+as plain text.
+
+Azure DevOps tag links require fully qualified references such as
+`refs/tags/v1.0.0`; unqualified tag names are treated as branches.
+This limitation affects UI links, not Git revision resolution during sync.
 
 
 ### Commit details
@@ -55,8 +60,8 @@ the extension never talks to the Monorepo Controller or its repo server.
 
 ## Installing with argocd-extension-installer
 
-Every release publishes the extension as a an asset `extension.tar.gz`, 
-which is meant to be installed into the Argo CD Server pod  using the 
+Every release publishes the extension as a an asset `extension.tar.gz`,
+which is meant to be installed into the Argo CD Server pod  using the
 [argocd-extension-installer](https://github.com/argoproj-labs/argocd-extension-installer).
 
 Add the init container to the `argocd-server` Deployment, pointing it at the
@@ -166,7 +171,7 @@ The panel item does not appear:
     curl -s https://<HOSTNAME>:<PORT>/extensions.js | grep '^// source:'
     ```
 
-  There should be exactly one line, mentioning `extension-monorepo-controller.js`. 
+  There should be exactly one line, mentioning `extension-monorepo-controller.js`.
   If there is none, `argocd-server` does not see the file; verify that it is mounted:
 
     ```bash

@@ -15,9 +15,9 @@
 //   isValidURL
 //       ui/src/app/shared/utils.ts
 //
-// Note that these only produce URLs for github*, gitlab.com, bitbucket.org and
-// Bitbucket Server, and return null for everything else, self hosted GitLab and
-// Gitea included. That is Argo CD's own behaviour and is deliberately preserved.
+// Based on Argo CD's repository and revision URL helpers, with additional
+// support for Azure DevOps. Unsupported hosts, including self-hosted GitLab
+// and Gitea, return null.
 
 import gitUrlParse from 'git-url-parse';
 
@@ -80,7 +80,128 @@ function protocol(proto) {
     return proto === 'ssh' ? 'https' : proto;
 }
 
+// Follow Argo CD's Azure DevOps URL handling: use git-url-parse for
+// standard URLs and parse legacy Visual Studio project paths separately.
+function azureDevOpsRepoUrl(url) {
+    // git-url-parse misinterprets uppercase Azure DevOps SSH hostnames.
+    const normalized = url
+        .replace(/^git@ssh\.dev\.azure\.com:/i, 'git@ssh.dev.azure.com:')
+        .replace(/^git@vs-ssh\.visualstudio\.com:/i, 'git@vs-ssh.visualstudio.com:')
+        .replace(/^ssh:\/\/git@ssh\.dev\.azure\.com\//i, 'ssh://git@ssh.dev.azure.com/')
+        .replace(/^ssh:\/\/git@vs-ssh\.visualstudio\.com\//i, 'ssh://git@vs-ssh.visualstudio.com/');
+
+    // Reject encoded path separators before git-url-parse decodes them.
+    // Otherwise repo%2Fother could silently become a different repository.
+    if (/^https?:\/\//i.test(normalized)) {
+        let input;
+        try {
+            input = new URL(normalized);
+        } catch {
+            return null;
+        }
+        if (/%(?:2f|5c)/i.test(input.pathname)) {
+            return null;
+        }
+    }
+
+    let parsed;
+    try {
+        parsed = gitUrlParse(normalized);
+    } catch {
+        return null;
+    }
+
+    const resource = parsed.resource.toLowerCase();
+    const isSSH = resource === 'ssh.dev.azure.com' ||
+        resource === 'vs-ssh.visualstudio.com';
+    const isLegacy = /^[^.]+\.visualstudio\.com$/.test(resource);
+
+    if (resource !== 'dev.azure.com' && !isSSH && !isLegacy) {
+        return null;
+    }
+
+    let organization;
+    let project = '';
+    let repository;
+
+    if (isSSH) {
+        // Azure DevOps SSH URLs require exactly organization/project/repository.
+        if (!/^(?:git@|ssh:\/\/git@)(?:ssh\.dev\.azure\.com|vs-ssh\.visualstudio\.com)(?::|\/)v3\/[^/?#]+\/[^/?#]+\/[^/?#]+$/i.test(normalized)) {
+            return null;
+        }
+        organization = parsed.organization;
+        project = parsed.owner;
+        repository = parsed.name;
+    } else {
+        let https;
+        try {
+            https = new URL(url);
+        } catch {
+            return null;
+        }
+
+        if (!['http:', 'https:'].includes(https.protocol) ||
+            https.password || https.port || https.search || https.hash ||
+            (isLegacy && https.username)) {
+            return null;
+        }
+
+        const parts = https.pathname.split('/').filter(Boolean);
+
+        if (isLegacy) {
+            // git-url-parse treats legacy team and DefaultCollection segments
+            // as the project, so take the project from the original path.
+            if (parts[0]?.toLowerCase() === 'defaultcollection') {
+                parts.shift();
+            }
+            if (parts.length < 2 || parts.length > 4 ||
+                parts[parts.length - 2] !== '_git') {
+                return null;
+            }
+            organization = resource.split('.')[0];
+            project = parts.length > 2 ? parts[0] : '';
+            repository = parts[parts.length - 1];
+        } else {
+            if (parts.length === 4 && parts[2] === '_git') {
+                // Use raw URL segments: git-url-parse has already decoded
+                // its fields, and we decode all components below.
+                organization = parts[0];
+                project = parts[1];
+                repository = parts[3];
+            } else if (parts.length === 3 && parts[1] === '_git') {
+                organization = parts[0];
+                repository = parts[2];
+            } else {
+                return null;
+            }
+        }
+    }
+
+    try {
+        [organization, project, repository] =
+            [organization, project, repository].map(decodeURIComponent);
+    } catch {
+        return null;
+    }
+
+    repository = repository.replace(/\.git$/i, '');
+
+    if (!organization || !repository ||
+        [organization, project, repository].some((part) =>
+            part.includes('/') || part === '.' || part === '..')) {
+        return null;
+    }
+
+    return `https://dev.azure.com/${encodeURIComponent(organization)}` +
+        `${project ? '/' + encodeURIComponent(project) : ''}` +
+        `/_git/${encodeURIComponent(repository)}`;
+}
+
 export function repoUrl(url) {
+    const azureUrl = azureDevOpsRepoUrl(url);
+    if (azureUrl) {
+        return azureUrl;
+    }
     try {
         const parsed = gitUrlParse(url);
 
@@ -109,6 +230,23 @@ export function repoUrl(url) {
 }
 
 export function revisionUrl(url, revision, forPath) {
+    const azureUrl = azureDevOpsRepoUrl(url);
+    if (azureUrl) {
+        if (isSHA(revision)) {
+            return forPath
+                ? `${azureUrl}?version=GC${encodeURIComponent(revision)}`
+                : `${azureUrl}/commit/${encodeURIComponent(revision)}`;
+        }
+        if (!revision || revision === 'HEAD') {
+            return azureUrl;
+        }
+        if (revision.startsWith('refs/tags/')) {
+            return `${azureUrl}?version=GT${encodeURIComponent(revision.slice('refs/tags/'.length))}`;
+        }
+        // Unqualified refs cannot be distinguished from branches without Git metadata.
+        const branch = revision.startsWith('refs/heads/') ? revision.slice('refs/heads/'.length) : revision;
+        return `${azureUrl}?version=GB${encodeURIComponent(branch)}`;
+    }
     let parsed;
     try {
         parsed = gitUrlParse(url);

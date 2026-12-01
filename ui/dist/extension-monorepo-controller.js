@@ -649,7 +649,92 @@
   function protocol(proto) {
     return proto === "ssh" ? "https" : proto;
   }
+  function azureDevOpsRepoUrl(url) {
+    var _a;
+    const normalized = url.replace(/^git@ssh\.dev\.azure\.com:/i, "git@ssh.dev.azure.com:").replace(/^git@vs-ssh\.visualstudio\.com:/i, "git@vs-ssh.visualstudio.com:").replace(/^ssh:\/\/git@ssh\.dev\.azure\.com\//i, "ssh://git@ssh.dev.azure.com/").replace(/^ssh:\/\/git@vs-ssh\.visualstudio\.com\//i, "ssh://git@vs-ssh.visualstudio.com/");
+    if (/^https?:\/\//i.test(normalized)) {
+      let input;
+      try {
+        input = new URL(normalized);
+      } catch (e) {
+        return null;
+      }
+      if (/%(?:2f|5c)/i.test(input.pathname)) {
+        return null;
+      }
+    }
+    let parsed;
+    try {
+      parsed = (0, import_git_url_parse.default)(normalized);
+    } catch (e) {
+      return null;
+    }
+    const resource = parsed.resource.toLowerCase();
+    const isSSH = resource === "ssh.dev.azure.com" || resource === "vs-ssh.visualstudio.com";
+    const isLegacy = /^[^.]+\.visualstudio\.com$/.test(resource);
+    if (resource !== "dev.azure.com" && !isSSH && !isLegacy) {
+      return null;
+    }
+    let organization;
+    let project = "";
+    let repository;
+    if (isSSH) {
+      if (!/^(?:git@|ssh:\/\/git@)(?:ssh\.dev\.azure\.com|vs-ssh\.visualstudio\.com)(?::|\/)v3\/[^/?#]+\/[^/?#]+\/[^/?#]+$/i.test(normalized)) {
+        return null;
+      }
+      organization = parsed.organization;
+      project = parsed.owner;
+      repository = parsed.name;
+    } else {
+      let https;
+      try {
+        https = new URL(url);
+      } catch (e) {
+        return null;
+      }
+      if (!["http:", "https:"].includes(https.protocol) || https.password || https.port || https.search || https.hash || isLegacy && https.username) {
+        return null;
+      }
+      const parts = https.pathname.split("/").filter(Boolean);
+      if (isLegacy) {
+        if (((_a = parts[0]) == null ? void 0 : _a.toLowerCase()) === "defaultcollection") {
+          parts.shift();
+        }
+        if (parts.length < 2 || parts.length > 4 || parts[parts.length - 2] !== "_git") {
+          return null;
+        }
+        organization = resource.split(".")[0];
+        project = parts.length > 2 ? parts[0] : "";
+        repository = parts[parts.length - 1];
+      } else {
+        if (parts.length === 4 && parts[2] === "_git") {
+          organization = parts[0];
+          project = parts[1];
+          repository = parts[3];
+        } else if (parts.length === 3 && parts[1] === "_git") {
+          organization = parts[0];
+          repository = parts[2];
+        } else {
+          return null;
+        }
+      }
+    }
+    try {
+      [organization, project, repository] = [organization, project, repository].map(decodeURIComponent);
+    } catch (e) {
+      return null;
+    }
+    repository = repository.replace(/\.git$/i, "");
+    if (!organization || !repository || [organization, project, repository].some((part) => part.includes("/") || part === "." || part === "..")) {
+      return null;
+    }
+    return `https://dev.azure.com/${encodeURIComponent(organization)}${project ? "/" + encodeURIComponent(project) : ""}/_git/${encodeURIComponent(repository)}`;
+  }
   function repoUrl(url) {
+    const azureUrl = azureDevOpsRepoUrl(url);
+    if (azureUrl) {
+      return azureUrl;
+    }
     try {
       const parsed = (0, import_git_url_parse.default)(url);
       if (!supportedSource(parsed)) {
@@ -672,6 +757,20 @@
     }
   }
   function revisionUrl(url, revision, forPath) {
+    const azureUrl = azureDevOpsRepoUrl(url);
+    if (azureUrl) {
+      if (isSHA(revision)) {
+        return forPath ? `${azureUrl}?version=GC${encodeURIComponent(revision)}` : `${azureUrl}/commit/${encodeURIComponent(revision)}`;
+      }
+      if (!revision || revision === "HEAD") {
+        return azureUrl;
+      }
+      if (revision.startsWith("refs/tags/")) {
+        return `${azureUrl}?version=GT${encodeURIComponent(revision.slice("refs/tags/".length))}`;
+      }
+      const branch = revision.startsWith("refs/heads/") ? revision.slice("refs/heads/".length) : revision;
+      return `${azureUrl}?version=GB${encodeURIComponent(branch)}`;
+    }
     let parsed;
     try {
       parsed = (0, import_git_url_parse.default)(url);
