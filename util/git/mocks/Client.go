@@ -927,7 +927,7 @@ func (_c *Client_ListRevisions_Call) RunAndReturn(run func(revision string, targ
 }
 
 // ListRevisionsFrom provides a mock function for the type Client
-func (_mock *Client) ListRevisionsFrom(revision string, limit int) ([]string, error) {
+func (_mock *Client) ListRevisionsFrom(revision string, limit int) ([]string, int, error) {
 	ret := _mock.Called(revision, limit)
 
 	if len(ret) == 0 {
@@ -935,8 +935,9 @@ func (_mock *Client) ListRevisionsFrom(revision string, limit int) ([]string, er
 	}
 
 	var r0 []string
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string, int) ([]string, error)); ok {
+	var r1 int
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(string, int) ([]string, int, error)); ok {
 		return returnFunc(revision, limit)
 	}
 	if returnFunc, ok := ret.Get(0).(func(string, int) []string); ok {
@@ -946,12 +947,17 @@ func (_mock *Client) ListRevisionsFrom(revision string, limit int) ([]string, er
 			r0 = ret.Get(0).([]string)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(string, int) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(string, int) int); ok {
 		r1 = returnFunc(revision, limit)
 	} else {
-		r1 = ret.Error(1)
+		r1 = ret.Get(1).(int)
 	}
-	return r0, r1
+	if returnFunc, ok := ret.Get(2).(func(string, int) error); ok {
+		r2 = returnFunc(revision, limit)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
 }
 
 // Client_ListRevisionsFrom_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListRevisionsFrom'
@@ -984,12 +990,12 @@ func (_c *Client_ListRevisionsFrom_Call) Run(run func(revision string, limit int
 	return _c
 }
 
-func (_c *Client_ListRevisionsFrom_Call) Return(strings []string, err error) *Client_ListRevisionsFrom_Call {
-	_c.Call.Return(strings, err)
+func (_c *Client_ListRevisionsFrom_Call) Return(strings []string, n int, err error) *Client_ListRevisionsFrom_Call {
+	_c.Call.Return(strings, n, err)
 	return _c
 }
 
-func (_c *Client_ListRevisionsFrom_Call) RunAndReturn(run func(revision string, limit int) ([]string, error)) *Client_ListRevisionsFrom_Call {
+func (_c *Client_ListRevisionsFrom_Call) RunAndReturn(run func(revision string, limit int) ([]string, int, error)) *Client_ListRevisionsFrom_Call {
 	_c.Call.Return(run)
 	return _c
 }

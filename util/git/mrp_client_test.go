@@ -84,7 +84,7 @@ func Test_nativeGitClient_FetchShallow(t *testing.T) {
 	require.Len(t, boundaries, 1)
 
 	target := revisionAt(t, origin, 0)
-	window, err := client.ListRevisionsFrom(target, 0)
+	window, _, err := client.ListRevisionsFrom(target, 0)
 	require.NoError(t, err)
 	assert.Len(t, window, 3, "only the fetched portion of the history is available")
 	assert.Equal(t, target, window[0], "the walk starts at the revision it is given")
@@ -109,7 +109,7 @@ func Test_nativeGitClient_FetchShallow_Deepens(t *testing.T) {
 	require.NoError(t, client.FetchShallow(3))
 	require.NoError(t, client.FetchShallow(7))
 
-	window, err := client.ListRevisionsFrom(target, 0)
+	window, _, err := client.ListRevisionsFrom(target, 0)
 	require.NoError(t, err)
 	assert.Len(t, window, 7, "a greater depth adds commits to the window instead of replacing it")
 
@@ -126,7 +126,7 @@ func Test_nativeGitClient_FetchShallow_Deepens(t *testing.T) {
 
 	// Fetching a complete repository again is a no-op rather than an error.
 	require.NoError(t, client.FetchShallow(100))
-	window, err = client.ListRevisionsFrom(target, 0)
+	window, _, err = client.ListRevisionsFrom(target, 0)
 	require.NoError(t, err)
 	assert.Len(t, window, 9)
 	shallow, err = client.IsShallow()
@@ -159,7 +159,7 @@ func Test_nativeGitClient_FetchShallow_BoundsANewBranch(t *testing.T) {
 
 	require.NoError(t, client.FetchShallow(5))
 
-	window, err := client.ListRevisionsFrom(forkTip, 0)
+	window, _, err := client.ListRevisionsFrom(forkTip, 0)
 	require.NoError(t, err)
 	assert.Len(t, window, 5, "the history of the new branch has to be bounded by the depth of the fetch")
 }
@@ -180,7 +180,7 @@ func Test_nativeGitClient_Unshallow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, boundaries)
 
-	window, err := client.ListRevisionsFrom(target, 0)
+	window, _, err := client.ListRevisionsFrom(target, 0)
 	require.NoError(t, err)
 	assert.Len(t, window, 9)
 }
@@ -225,7 +225,7 @@ func Test_nativeGitClient_DiffTree_ShallowBoundary(t *testing.T) {
 	assert.NotEmpty(t, files)
 
 	// A commit above the boundary is examined correctly from the start.
-	window, err := client.ListRevisionsFrom(target, 1)
+	window, _, err := client.ListRevisionsFrom(target, 1)
 	require.NoError(t, err)
 	require.Len(t, window, 1)
 	files, err = client.DiffTree(window[0])
@@ -240,24 +240,26 @@ func Test_nativeGitClient_ListRevisionsFrom(t *testing.T) {
 	require.NoError(t, client.FetchShallow(5))
 
 	t.Run("limit", func(t *testing.T) {
-		window, err := client.ListRevisionsFrom(target, 2)
+		window, depth, err := client.ListRevisionsFrom(target, 2)
 		require.NoError(t, err)
 		assert.Len(t, window, 2)
+		assert.Equal(t, 2, depth, "the depth of a linear history is the number of its commits")
 	})
 
 	t.Run("no limit", func(t *testing.T) {
-		window, err := client.ListRevisionsFrom(target, 0)
+		window, depth, err := client.ListRevisionsFrom(target, 0)
 		require.NoError(t, err)
 		assert.Len(t, window, 5)
+		assert.Equal(t, 5, depth)
 	})
 
 	t.Run("not a SHA", func(t *testing.T) {
-		_, err := client.ListRevisionsFrom("master", 0)
+		_, _, err := client.ListRevisionsFrom("master", 0)
 		require.ErrorContains(t, err, "must be SHA")
 	})
 
 	t.Run("unknown revision", func(t *testing.T) {
-		_, err := client.ListRevisionsFrom("0000000000000000000000000000000000000000", 0)
+		_, _, err := client.ListRevisionsFrom("0000000000000000000000000000000000000000", 0)
 		require.Error(t, err)
 	})
 }
@@ -320,4 +322,123 @@ func Test_nativeGitClient_ShallowBoundaries_SharedHistory(t *testing.T) {
 	files, err := client.DiffTree(deepOnMain)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"main.txt"}, files)
+}
+
+// mergeTestRepo creates a repository whose history holds a branch that was
+// merged back into the trunk, so that the number of its commits is greater
+// than the number of generations along its longest ancestry path.
+func mergeTestRepo(t *testing.T, trunk int, side int) string {
+	t.Helper()
+	origin := t.TempDir()
+	require.NoError(t, runCmd(origin, "git", "init", "--initial-branch=master"))
+	require.NoError(t, runCmd(origin, "git", "config", "user.email", "test@example.com"))
+	require.NoError(t, runCmd(origin, "git", "config", "user.name", "test"))
+	commit := func(file string, i int) {
+		require.NoError(t, os.WriteFile(filepath.Join(origin, file), []byte(strconv.Itoa(i)), 0o644))
+		require.NoError(t, runCmd(origin, "git", "add", "-A"))
+		require.NoError(t, runCmd(origin, "git", "commit", "-m", file+" "+strconv.Itoa(i)))
+	}
+	commit("base.txt", 0)
+	require.NoError(t, runCmd(origin, "git", "checkout", "-b", "side"))
+	for i := 1; i <= side; i++ {
+		commit("side.txt", i)
+	}
+	require.NoError(t, runCmd(origin, "git", "checkout", "master"))
+	for i := 1; i <= trunk; i++ {
+		commit("trunk.txt", i)
+	}
+	require.NoError(t, runCmd(origin, "git", "merge", "--no-ff", "-m", "merge side", "side"))
+	// The branch is deleted so that the trunk is the only ref: git counts the
+	// depth of a fetch from the tip of every ref, and the tip of the branch is
+	// a parent of the merge commit, so keeping it would let a fetch reach
+	// deeper along the side of the merge than its depth.
+	require.NoError(t, runCmd(origin, "git", "branch", "-D", "side"))
+	return origin
+}
+
+// Test_nativeGitClient_ListRevisionsFrom_Depth covers the depth of a history
+// whose branches were merged: git counts the depth of a fetch in generations
+// along the ancestry paths of a commit, so a merge adds the commits of its
+// side to the history while adding only as many generations as its longer
+// side holds.
+func Test_nativeGitClient_ListRevisionsFrom_Depth(t *testing.T) {
+	// 1 base commit, 8 commits of the side branch, 3 commits of the trunk and
+	// the merge commit: 13 commits along a longest ancestry path of 10, the
+	// merge commit above the 8 commits of the side branch above the base.
+	origin := mergeTestRepo(t, 3, 8)
+	client := newTestClient(t, origin)
+	target := revisionAt(t, origin, 0)
+
+	require.NoError(t, client.Fetch(""))
+
+	window, depth, err := client.ListRevisionsFrom(target, 0)
+	require.NoError(t, err)
+	assert.Len(t, window, 13)
+	assert.Equal(t, 10, depth, "the depth is the length of the longest ancestry path, not the number of commits")
+	assert.Equal(t, target, window[0], "the walk starts at the revision it is given")
+}
+
+// Test_nativeGitClient_ListRevisionsFrom_DepthOfWindow pins what the depth is
+// measured for: a window of the history fetched with a given depth has to
+// measure as deep as the fetch asked for, so that the incremental search can
+// ask the next fetch for a greater depth and really deepen the window. The
+// number of commits of the window is greater than that depth, and asking a
+// fetch for it would skip over history the search has not seen yet.
+func Test_nativeGitClient_ListRevisionsFrom_DepthOfWindow(t *testing.T) {
+	origin := mergeTestRepo(t, 3, 8)
+	client := newTestClient(t, origin)
+	target := revisionAt(t, origin, 0)
+
+	require.NoError(t, client.FetchShallow(4))
+
+	window, depth, err := client.ListRevisionsFrom(target, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 4, depth, "the window is as deep as the fetch asked for")
+	assert.Greater(t, len(window), depth, "the window holds more commits than its depth")
+
+	// Deepening the window by the measured depth reaches commits the search
+	// has not seen, which a depth taken from the number of commits would have
+	// skipped.
+	require.NoError(t, client.FetchShallow(depth+3))
+	deeper, depth, err := client.ListRevisionsFrom(target, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 7, depth)
+	assert.Greater(t, len(deeper), len(window))
+}
+
+func Test_revisionsWithDepth(t *testing.T) {
+	// A history of a merge of two branches, newest first: the merge commit m,
+	// the single commit a of one side, the two commits b1 and b2 of the other
+	// and the commit r they both fork from. The longest ancestry path holds
+	// four of the five commits.
+	lines := []string{
+		"m a b1",
+		"a r",
+		"b1 b2",
+		"b2 r",
+		"r",
+	}
+	revisions, depth := revisionsWithDepth(lines)
+	assert.Equal(t, []string{"m", "a", "b1", "b2", "r"}, revisions)
+	assert.Equal(t, 4, depth)
+
+	t.Run("linear history", func(t *testing.T) {
+		revisions, depth := revisionsWithDepth([]string{"c b", "b a", "a"})
+		assert.Equal(t, []string{"c", "b", "a"}, revisions)
+		assert.Equal(t, 3, depth)
+	})
+
+	t.Run("parents outside the walk", func(t *testing.T) {
+		// The oldest commit of a window sits at the boundary of a shallow
+		// history: its parent is not available, and the path ends at it.
+		revisions, depth := revisionsWithDepth([]string{"c b", "b a"})
+		assert.Equal(t, []string{"c", "b"}, revisions)
+		assert.Equal(t, 2, depth)
+	})
+
+	t.Run("no commits", func(t *testing.T) {
+		revisions, depth := revisionsWithDepth(nil)
+		assert.Empty(t, revisions)
+		assert.Equal(t, 0, depth)
+	})
 }

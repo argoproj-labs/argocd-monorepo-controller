@@ -180,6 +180,11 @@ complete history does. A portion of N commits therefore holds about N commits
 of every branch, and a branch or tag that was created since the last fetch is
 bounded by the same depth instead of arriving with its complete history.
 
+git counts a depth in generations along the ancestry paths of a commit and not
+in commits, so a portion of N holds more than N commits wherever branches were
+merged into the history. The repo server measures the depth of the history it
+already holds the same way before it asks for a deeper portion.
+
 The feature is disabled by default. Enable it for installations whose
 repositories are too large to fetch at once:
 

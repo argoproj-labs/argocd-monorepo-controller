@@ -163,16 +163,18 @@ func (r *fakeRepo) register(client *gitmocks.Client, root string) {
 		return revision, nil
 	})
 
-	client.EXPECT().ListRevisionsFrom(mock.Anything, mock.Anything).RunAndReturn(func(revision string, limit int) ([]string, error) {
+	client.EXPECT().ListRevisionsFrom(mock.Anything, mock.Anything).RunAndReturn(func(revision string, limit int) ([]string, int, error) {
 		idx := r.index(revision)
 		if idx < 0 || idx >= r.fetched {
-			return nil, errors.New("unknown revision " + revision)
+			return nil, 0, errors.New("unknown revision " + revision)
 		}
 		window := r.commits[idx:r.fetched]
 		if limit > 0 && len(window) > limit {
 			window = window[:limit]
 		}
-		return append([]string(nil), window...), nil
+		// The history of this repository is linear, so its depth is the
+		// number of its commits.
+		return append([]string(nil), window...), len(window), nil
 	})
 	client.EXPECT().ListRevisions(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(func(previous string, target string, useCache bool) ([]string, error) {
 		previousIdx, targetIdx := r.index(previous), r.index(target)

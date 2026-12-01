@@ -221,14 +221,18 @@ func (m *nativeGitClient) fetchWindow(historyArg string) error {
 // the walk stops at the boundary of the fetched window, so the result is the
 // part of the history that is available locally.
 //
+// It also returns the depth of the listed history, the length of the longest
+// ancestry path between the listed commits, which is the measure git counts
+// the depth of a fetch in.
+//
 // The result is deliberately not cached: unlike the range of ListRevisions, it
 // depends on how deep the local history happens to be.
-func (m *nativeGitClient) ListRevisionsFrom(revision string, limit int) ([]string, error) {
+func (m *nativeGitClient) ListRevisionsFrom(revision string, limit int) ([]string, int, error) {
 	cached := false
 	var err error
 
 	if !IsCommitSHA(revision) {
-		return nil, errors.New("invalid revision provided, must be SHA")
+		return nil, 0, errors.New("invalid revision provided, must be SHA")
 	}
 	if m.OnRevList != nil {
 		done := m.OnRevList(m.repoURL)
@@ -237,7 +241,9 @@ func (m *nativeGitClient) ListRevisionsFrom(revision string, limit int) ([]strin
 		}()
 	}
 
-	args := []string{"rev-list", "--date-order"}
+	// --parents appends the parents of every commit to its line, which is
+	// what the depth of the history is calculated from.
+	args := []string{"rev-list", "--date-order", "--parents"}
 	if limit > 0 {
 		args = append(args, "-n", strconv.Itoa(limit))
 	}
@@ -246,10 +252,61 @@ func (m *nativeGitClient) ListRevisionsFrom(revision string, limit int) ([]strin
 	var out string
 	out, err = m.runCmd(args...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list the revisions of %s: %w", revision, err)
+		return nil, 0, fmt.Errorf("failed to list the revisions of %s: %w", revision, err)
 	}
 	if out == "" {
-		return nil, nil
+		return nil, 0, nil
 	}
-	return strings.Split(out, "\n"), nil
+	revisions, depth := revisionsWithDepth(strings.Split(out, "\n"))
+	return revisions, depth, nil
+}
+
+// revisionsWithDepth reads the lines of `git rev-list --parents`, each of
+// which holds a commit followed by its parents, and returns the commits in the
+// order they were listed together with the length of the longest ancestry path
+// between them.
+//
+// The number of commits of a history is not the depth git counts for a fetch:
+// git counts the generations along the ancestry paths of a commit, so merging
+// a branch of its own adds its commits to the history while adding only as
+// many generations as the longer side of the merge holds. Taking the number of
+// commits for the depth therefore overestimates how deep the fetched window
+// reaches, and a fetch asked for a depth the window already has leaves the
+// window as it is, so the incremental search would stop deepening the history
+// before it could find its answer.
+func revisionsWithDepth(lines []string) ([]string, int) {
+	revisions := make([]string, 0, len(lines))
+	parents := make(map[string][]string, len(lines))
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		revisions = append(revisions, fields[0])
+		parents[fields[0]] = fields[1:]
+	}
+
+	// --date-order shows no commit before all of its children, so visiting
+	// the commits in the reverse of the listed order visits every parent
+	// before the commits that descend from it, and the depth of the parents of
+	// a commit is known by the time the commit itself is visited.
+	depths := make(map[string]int, len(revisions))
+	longest := 0
+	for i := len(revisions) - 1; i >= 0; i-- {
+		revision := revisions[i]
+		deepest := 0
+		for _, parent := range parents[revision] {
+			// A parent that was not listed is one the walk did not reach: a
+			// root commit has no parent at all, the parents of a commit at
+			// the boundary of a shallow history are missing from the local
+			// repository, and limit cuts the walk short. Such a parent ends
+			// the path, which is as deep as the local history reaches.
+			if depth, ok := depths[parent]; ok && depth > deepest {
+				deepest = depth
+			}
+		}
+		depths[revision] = deepest + 1
+		longest = max(longest, depths[revision])
+	}
+	return revisions, longest
 }

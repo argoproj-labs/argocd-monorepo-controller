@@ -382,7 +382,7 @@ func (c *changeRevisionSearch) tryWindow() (response *apiclient.ChangeRevisionRe
 	// A commit that is an ancestor of the previous revision can only be
 	// reached before the previous revision itself when its committer date is
 	// more recent, which takes a skewed clock or a rewritten history.
-	window, err := c.gitClient.ListRevisionsFrom(c.target, 0)
+	window, _, err := c.gitClient.ListRevisionsFrom(c.target, 0)
 	if err != nil {
 		c.service.metricsServer.IncRevListFail(c.repo.Repo, c.app, c.namespace)
 		return nil, 0, false, status.Errorf(codes.Internal, "failed to list the history of %s: %v", c.target, err)
@@ -598,19 +598,24 @@ func (c *changeRevisionSearch) extendWindow() error {
 	return nil
 }
 
-// currentDepth is the number of commits of the history of the current
-// revision that the local repository holds, and 0 while the revision itself
-// is missing.
+// currentDepth is the depth of the history of the current revision that the
+// local repository holds, and 0 while the revision itself is missing. It is
+// measured the way git counts the depth of a fetch, as the length of the
+// longest ancestry path of the available history, and not as the number of its
+// commits: a history whose branches were merged holds more commits than the
+// generations a fetch of the same depth brings, so counting its commits would
+// ask the next fetch for a depth the window already has, which would leave the
+// window as it is.
 func (c *changeRevisionSearch) currentDepth() (int, error) {
 	if !c.gitClient.IsRevisionPresent(c.target) {
 		return 0, nil
 	}
-	window, err := c.gitClient.ListRevisionsFrom(c.target, 0)
+	_, depth, err := c.gitClient.ListRevisionsFrom(c.target, 0)
 	if err != nil {
 		c.service.metricsServer.IncRevListFail(c.repo.Repo, c.app, c.namespace)
 		return 0, status.Errorf(codes.Internal, "failed to measure the fetched history of %s: %v", c.target, err)
 	}
-	return len(window), nil
+	return depth, nil
 }
 
 // crossesBoundary reports whether any of the revisions sits at the boundary of
