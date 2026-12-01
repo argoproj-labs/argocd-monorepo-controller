@@ -35,7 +35,7 @@ type diffTreeCache interface {
 	SetDiffTree(repoURL, revision string, files []string) error
 }
 
-func (m *nativeGitClient) ListRevisions(revision string, targetRevision string) ([]string, error) {
+func (m *nativeGitClient) ListRevisions(revision string, targetRevision string, useCache bool) ([]string, error) {
 	cached := false
 	var err error
 	if revision == "" {
@@ -59,7 +59,7 @@ func (m *nativeGitClient) ListRevisions(revision string, targetRevision string) 
 
 	var revisions []string
 	// Try to get from cache first
-	if m.useListRevisionsCache && m.listRevisionsCache != nil {
+	if useCache && m.useListRevisionsCache && m.listRevisionsCache != nil {
 		if revisions, err = m.listRevisionsCache.GetListRevisions(m.repoURL, revision, targetRevision); err == nil {
 			cached = true
 			return revisions, nil
@@ -79,7 +79,7 @@ func (m *nativeGitClient) ListRevisions(revision string, targetRevision string) 
 	}
 
 	// Cache successful results with non-zero length
-	if err == nil && len(revisions) > 0 && m.useListRevisionsCache && m.listRevisionsCache != nil {
+	if useCache && err == nil && len(revisions) > 0 && m.useListRevisionsCache && m.listRevisionsCache != nil {
 		_ = m.listRevisionsCache.SetListRevisions(m.repoURL, revision, targetRevision, revisions)
 	}
 

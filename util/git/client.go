@@ -131,7 +131,7 @@ type Client interface {
 	RemoveContents() (string, error)
 	// CommitAndPush commits and pushes changes to the target branch.
 	CommitAndPush(branch, message string) (string, error)
-	ListRevisions(revision string, targetRevision string) ([]string, error)
+	ListRevisions(revision string, targetRevision string, useCache bool) ([]string, error)
 	DiffTree(targetRevision string) ([]string, error)
 	// IsShallow reports whether the local repository holds a truncated history.
 	IsShallow() (bool, error)

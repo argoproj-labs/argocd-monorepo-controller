@@ -853,8 +853,8 @@ func (_c *Client_IsShallow_Call) RunAndReturn(run func() (bool, error)) *Client_
 }
 
 // ListRevisions provides a mock function for the type Client
-func (_mock *Client) ListRevisions(revision string, targetRevision string) ([]string, error) {
-	ret := _mock.Called(revision, targetRevision)
+func (_mock *Client) ListRevisions(revision string, targetRevision string, useCache bool) ([]string, error) {
+	ret := _mock.Called(revision, targetRevision, useCache)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListRevisions")
@@ -862,18 +862,18 @@ func (_mock *Client) ListRevisions(revision string, targetRevision string) ([]st
 
 	var r0 []string
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string, string) ([]string, error)); ok {
-		return returnFunc(revision, targetRevision)
+	if returnFunc, ok := ret.Get(0).(func(string, string, bool) ([]string, error)); ok {
+		return returnFunc(revision, targetRevision, useCache)
 	}
-	if returnFunc, ok := ret.Get(0).(func(string, string) []string); ok {
-		r0 = returnFunc(revision, targetRevision)
+	if returnFunc, ok := ret.Get(0).(func(string, string, bool) []string); ok {
+		r0 = returnFunc(revision, targetRevision, useCache)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]string)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(string, string) error); ok {
-		r1 = returnFunc(revision, targetRevision)
+	if returnFunc, ok := ret.Get(1).(func(string, string, bool) error); ok {
+		r1 = returnFunc(revision, targetRevision, useCache)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -888,11 +888,12 @@ type Client_ListRevisions_Call struct {
 // ListRevisions is a helper method to define mock.On call
 //   - revision string
 //   - targetRevision string
-func (_e *Client_Expecter) ListRevisions(revision any, targetRevision any) *Client_ListRevisions_Call {
-	return &Client_ListRevisions_Call{Call: _e.mock.On("ListRevisions", revision, targetRevision)}
+//   - useCache bool
+func (_e *Client_Expecter) ListRevisions(revision any, targetRevision any, useCache any) *Client_ListRevisions_Call {
+	return &Client_ListRevisions_Call{Call: _e.mock.On("ListRevisions", revision, targetRevision, useCache)}
 }
 
-func (_c *Client_ListRevisions_Call) Run(run func(revision string, targetRevision string)) *Client_ListRevisions_Call {
+func (_c *Client_ListRevisions_Call) Run(run func(revision string, targetRevision string, useCache bool)) *Client_ListRevisions_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 string
 		if args[0] != nil {
@@ -902,9 +903,14 @@ func (_c *Client_ListRevisions_Call) Run(run func(revision string, targetRevisio
 		if args[1] != nil {
 			arg1 = args[1].(string)
 		}
+		var arg2 bool
+		if args[2] != nil {
+			arg2 = args[2].(bool)
+		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -915,7 +921,7 @@ func (_c *Client_ListRevisions_Call) Return(strings []string, err error) *Client
 	return _c
 }
 
-func (_c *Client_ListRevisions_Call) RunAndReturn(run func(revision string, targetRevision string) ([]string, error)) *Client_ListRevisions_Call {
+func (_c *Client_ListRevisions_Call) RunAndReturn(run func(revision string, targetRevision string, useCache bool) ([]string, error)) *Client_ListRevisions_Call {
 	_c.Call.Return(run)
 	return _c
 }

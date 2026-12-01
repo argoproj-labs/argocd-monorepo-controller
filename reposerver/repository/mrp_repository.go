@@ -212,7 +212,7 @@ func (c *changeRevisionSearch) full() (*apiclient.ChangeRevisionResponse, error)
 	}
 	defer io.Close(closer)
 
-	return c.answerFromRange()
+	return c.answerFromRange(true)
 }
 
 // incremental calculates the change revision from a history that it fetches in
@@ -248,7 +248,7 @@ func (c *changeRevisionSearch) incremental(ctx context.Context) (*apiclient.Chan
 			if err := c.fetchFullHistory(); err != nil {
 				return nil, err
 			}
-			return c.answerFromRange()
+			return c.answerFromRange(true)
 		}
 	}
 	return c.window(ctx)
@@ -327,10 +327,14 @@ func (c *changeRevisionSearch) tryWindow() (response *apiclient.ChangeRevisionRe
 	// Once the previous revision is on disk, the range between the revisions
 	// is known and the search is the same as the one without a window.
 	if c.gitClient.IsRevisionPresent(c.previous) {
-		revisions, err := c.listRevisions()
+		//if _, ok := boundary[c.previous] ; ok {
+		//
+		//}
+		revisions, err := c.listRevisionsBetween(c.previous, c.target, false)
 		if err != nil {
 			return nil, 0, false, err
 		}
+
 		if crossesBoundary(revisions, boundary) {
 			// The range reaches a graft, so commits of it are still missing.
 			// Their changed files cannot be read, and a commit at the graft
@@ -338,6 +342,7 @@ func (c *changeRevisionSearch) tryWindow() (response *apiclient.ChangeRevisionRe
 			c.logCtx.Debug("the range between the revisions reaches the boundary of the fetched history")
 			return nil, len(revisions), deeper, nil
 		}
+
 		// An empty range says that no commit of the current revision descends
 		// from the previous one, which is an answer only once the history is
 		// complete. While it is truncated, the commits that connect the two
@@ -355,7 +360,7 @@ func (c *changeRevisionSearch) tryWindow() (response *apiclient.ChangeRevisionRe
 			// direction holds the commits between them. Both ranges are empty
 			// only while the fetched history connects the revisions not at
 			// all, and deepening it cannot answer a rollback.
-			reverse, err := c.listRevisionsBetween(c.target, c.previous)
+			reverse, err := c.listRevisionsBetween(c.target, c.previous, false)
 			if err != nil {
 				return nil, 0, false, err
 			}
@@ -400,8 +405,8 @@ func (c *changeRevisionSearch) tryWindow() (response *apiclient.ChangeRevisionRe
 // answerFromRange lists the revisions between the previous and the current
 // revision and answers the search from them. The previous revision has to be
 // available locally.
-func (c *changeRevisionSearch) answerFromRange() (*apiclient.ChangeRevisionResponse, error) {
-	revisions, err := c.listRevisions()
+func (c *changeRevisionSearch) answerFromRange(useCache bool) (*apiclient.ChangeRevisionResponse, error) {
+	revisions, err := c.listRevisionsBetween(c.previous, c.target, useCache)
 	if err != nil {
 		return nil, err
 	}
@@ -430,15 +435,15 @@ func (c *changeRevisionSearch) answerFromRevisions(revisions []string) (*apiclie
 	}, nil
 }
 
-func (c *changeRevisionSearch) listRevisions() ([]string, error) {
-	return c.listRevisionsBetween(c.previous, c.target)
-}
+//func (c *changeRevisionSearch) listRevisions() ([]string, error) {
+//	return c.listRevisionsBetween(c.previous, c.target, false)
+//}
 
 // listRevisionsBetween lists the commits of the current revision that descend
 // from the previous one, newest first.
-func (c *changeRevisionSearch) listRevisionsBetween(previous string, target string) ([]string, error) {
-	c.logCtx.Debugf("running list revisions '%s' .. '%s'", previous, target)
-	revisions, err := c.gitClient.ListRevisions(previous, target)
+func (c *changeRevisionSearch) listRevisionsBetween(previous string, target string, useCache bool) ([]string, error) {
+	c.logCtx.Debugf("running list revisions '%s' .. '%s', useCache=%v", previous, target, useCache)
+	revisions, err := c.gitClient.ListRevisions(previous, target, useCache)
 	if err != nil {
 		c.logCtx.Errorf("failed to get revisions %s..%s: %v", previous, target, err)
 		c.service.metricsServer.IncRevListFail(c.repo.Repo, c.app, c.namespace)
@@ -465,10 +470,12 @@ func (c *changeRevisionSearch) listRevisionsBetween(previous string, target stri
 // branch reaches is therefore examined like any other.
 func (c *changeRevisionSearch) scan(revisions []string, boundary map[string]bool) (string, bool, error) {
 	for _, revision := range revisions {
+
 		if boundary[revision] {
 			c.logCtx.Debugf("revision '%s' is at the boundary of the fetched history and cannot be examined", revision)
 			return "", false, nil
 		}
+
 		if c.examined[revision] {
 			continue
 		}
@@ -509,7 +516,7 @@ func (c *changeRevisionSearch) exhausted(reason string) (*apiclient.ChangeRevisi
 		if err := c.fetchFullHistory(); err != nil {
 			return nil, err
 		}
-		return c.answerFromRange()
+		return c.answerFromRange(true)
 	default:
 		return nil, status.Errorf(codes.Internal,
 			"the incremental search for the change revision of repo %s between revisions %s and %s reached %s",
