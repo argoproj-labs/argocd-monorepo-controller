@@ -7,6 +7,9 @@ the bar at the top of the application view. It shows the commit that
 actually changed the application's manifests, next to the repository
 revision Argo CD displays under **Sync Status**.
 
+
+![UI extension demo](assets/ui-extension.gif)
+
 ## What is displayed
 
 The item shows the [Change Revision](terminology.md#change-revision) from the
