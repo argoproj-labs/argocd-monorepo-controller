@@ -926,6 +926,74 @@ func (_c *Client_ListRevisions_Call) RunAndReturn(run func(revision string, targ
 	return _c
 }
 
+// ListRevisionsAll provides a mock function for the type Client
+func (_mock *Client) ListRevisionsAll(limit int) ([]string, int, error) {
+	ret := _mock.Called(limit)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListRevisionsAll")
+	}
+
+	var r0 []string
+	var r1 int
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(int) ([]string, int, error)); ok {
+		return returnFunc(limit)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int) []string); ok {
+		r0 = returnFunc(limit)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]string)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int) int); ok {
+		r1 = returnFunc(limit)
+	} else {
+		r1 = ret.Get(1).(int)
+	}
+	if returnFunc, ok := ret.Get(2).(func(int) error); ok {
+		r2 = returnFunc(limit)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
+}
+
+// Client_ListRevisionsAll_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListRevisionsAll'
+type Client_ListRevisionsAll_Call struct {
+	*mock.Call
+}
+
+// ListRevisionsAll is a helper method to define mock.On call
+//   - limit int
+func (_e *Client_Expecter) ListRevisionsAll(limit any) *Client_ListRevisionsAll_Call {
+	return &Client_ListRevisionsAll_Call{Call: _e.mock.On("ListRevisionsAll", limit)}
+}
+
+func (_c *Client_ListRevisionsAll_Call) Run(run func(limit int)) *Client_ListRevisionsAll_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int
+		if args[0] != nil {
+			arg0 = args[0].(int)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *Client_ListRevisionsAll_Call) Return(strings []string, n int, err error) *Client_ListRevisionsAll_Call {
+	_c.Call.Return(strings, n, err)
+	return _c
+}
+
+func (_c *Client_ListRevisionsAll_Call) RunAndReturn(run func(limit int) ([]string, int, error)) *Client_ListRevisionsAll_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListRevisionsFrom provides a mock function for the type Client
 func (_mock *Client) ListRevisionsFrom(revision string, limit int) ([]string, int, error) {
 	ret := _mock.Called(revision, limit)

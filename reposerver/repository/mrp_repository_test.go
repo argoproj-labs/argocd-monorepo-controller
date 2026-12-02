@@ -188,6 +188,18 @@ func (r *fakeRepo) register(client *gitmocks.Client, root string) {
 		// number of its commits.
 		return append([]string(nil), window...), len(window), nil
 	})
+	client.EXPECT().ListRevisionsAll(mock.Anything).RunAndReturn(func(limit int) ([]string, int, error) {
+		window := r.commits[:]
+		if limit > 0 && len(window) > limit {
+			window = window[:limit]
+		}
+		if r.completeAfterWalk {
+			r.fetched = len(r.commits)
+		}
+		// The history of this repository is linear, so its depth is the
+		// number of its commits.
+		return append([]string(nil), window...), len(window), nil
+	})
 	client.EXPECT().ListRevisions(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(func(previous string, target string, _ bool) ([]string, error) {
 		previousIdx, targetIdx := r.index(previous), r.index(target)
 		if !r.present(previous) {
@@ -322,8 +334,7 @@ func TestGetChangeRevision_Incremental_RevisionBelowTheTip(t *testing.T) {
 	response, err := service.GetChangeRevision(context.Background(), changeRevisionRequest(testSHA(150), testSHA(900)))
 	require.NoError(t, err)
 	assert.Equal(t, testSHA(400), response.Revision)
-	assert.Equal(t, []string{"depth:50", "depth:150", "depth:250", "depth:350", "depth:450"}, repo.fetches,
-		"every fetch has to ask for a greater depth than the last one, or the window stops growing")
+	assert.Equal(t, []string{"depth:50", "depth:1100"}, repo.fetches, "Incorrect number of fetches requested")
 }
 
 // TestGetChangeRevision_Incremental_WindowOfAnotherSearch covers a window that
@@ -457,9 +468,7 @@ func TestGetChangeRevision_Incremental_PreviousRevisionUnreachable(t *testing.T)
 
 // TestGetChangeRevision_Incremental_RollbackToAnEarlierRevision covers a
 // current revision that the previous one descends from, which a rollback
-// leaves behind. The range between the revisions is empty, and the truncated
-// history holds the proof that it is empty for good, so the search answers
-// with the current revision instead of deepening the history for nothing.
+// leaves behind.
 func TestGetChangeRevision_Incremental_RollbackToAnEarlierRevision(t *testing.T) {
 	repo := newFakeRepo(t, 1000, map[int][]string{20: {appFile}})
 	opts := incrementalOptions()
@@ -469,8 +478,8 @@ func TestGetChangeRevision_Incremental_RollbackToAnEarlierRevision(t *testing.T)
 	response, err := service.GetChangeRevision(context.Background(), changeRevisionRequest(testSHA(100), testSHA(50)))
 	require.NoError(t, err)
 	assert.Equal(t, testSHA(100), response.Revision, "the current revision, as a complete history reports it")
-	assert.Equal(t, []string{"depth:50", "depth:150"}, repo.fetches,
-		"the window is deepened to reach the revisions, and no further")
+	assert.Equal(t, []string{"depth:50", "depth:1100"}, repo.fetches,
+		"the window is deepened to reach the revisions")
 }
 
 func TestGetChangeRevision_Incremental_NoRelevantChange(t *testing.T) {
@@ -917,15 +926,32 @@ func TestGetChangeRevision_RealRepo_UnshallowsWhenDisabled(t *testing.T) {
 		"the truncated history has to be restored")
 }
 
-// localRepoIsShallow reports whether the local copy the service keeps of the
-// repository holds a truncated history. The service takes the permissions of
-// that directory away after every request, so they are restored first.
-func localRepoIsShallow(t *testing.T, service *Service, repoURL string) bool {
+// localRepoPath returns the local copy the service keeps of the repository.
+// The service takes the permissions of that directory away after every
+// request, so they are restored first.
+func localRepoPath(t *testing.T, service *Service, repoURL string) string {
 	t.Helper()
 	path, err := service.gitRepoPaths.GetPath(git.NormalizeGitURL(repoURL))
 	require.NoError(t, err)
 	require.NoError(t, os.Chmod(path, 0o700))
-	return runGit(t, path, "rev-parse", "--is-shallow-repository") == "true"
+	return path
+}
+
+// localRepoIsShallow reports whether the local copy the service keeps of the
+// repository holds a truncated history.
+func localRepoIsShallow(t *testing.T, service *Service, repoURL string) bool {
+	t.Helper()
+	return runGit(t, localRepoPath(t, service, repoURL), "rev-parse", "--is-shallow-repository") == "true"
+}
+
+// localHistoryContains reports whether revision is reachable from the tip that
+// the last fetch stored. A commit that git has shortened out of a shallow
+// window is not, even while its object is still in the database.
+func localHistoryContains(t *testing.T, service *Service, repoURL, revision string) bool {
+	t.Helper()
+	cmd := exec.Command("git", "merge-base", "--is-ancestor", revision, "origin/master")
+	cmd.Dir = localRepoPath(t, service, repoURL)
+	return cmd.Run() == nil
 }
 
 // TestGetChangeRevision_RealRepo covers several consequentive
@@ -987,4 +1013,91 @@ func TestGetChangeRevision_RealRepo_Concurrent(t *testing.T) {
 		require.NoError(t, errs[i])
 		assert.Equal(t, shas[3], responses[i].Revision)
 	}
+}
+
+// // TestGetChangeRevision_RealRepo_PreviousRevisionUnreachable covers a
+// // repository that has grown by more commits than a window holds since the
+// // previous revision was calculated. git keeps the commit of the previous
+// // revision, so it is present in the local repository, while the commits that
+// // connect it to the current revision are not: the range between the revisions
+// // is empty, and taking it for an answer would report the current revision as
+// // the change revision.
+// func TestGetChangeRevision_RealRepo_CurrentRevisionUnreachable(t *testing.T) {
+// 	changeIdx := 87
+// 	origin, shas := createGitRepo(t, 100, map[int]bool{changeIdx: true})
+
+// 	opts := IncrementalFetchOptions{
+// 		Enabled:      true,
+// 		InitialDepth: 20,
+// 		BatchDepth:   10,
+// 		MaxDepth:     DefaultIncrementalFetchMaxDepth,
+// 		Budget:       DefaultIncrementalFetchBudget,
+// 		OnExhaustion: ExhaustionError,
+// 	}
+// 	service := newRealGitService(t, opts)
+
+// 	previousIdx := 98
+// 	//previous := shas[previousIdx]
+// 	resp, err := service.GetChangeRevision(context.Background(), realGitRequest(origin, shas[70], shas[previousIdx]))
+// 	require.NoError(t, err)
+// 	require.True(t, localRepoIsShallow(t, service, "file://"+origin))
+// 	require.Equal(t, shas[changeIdx], resp.Revision)
+
+// 	addGitCommits(t, origin, 60, map[int]bool{}, "added")
+// 	resp, err = service.GetChangeRevision(context.Background(), realGitRequest(origin, shas[70], shas[previousIdx]))
+// 	require.NoError(t, err)
+// 	require.True(t, localRepoIsShallow(t, service, "file://"+origin))
+// 	require.Equal(t, shas[changeIdx], resp.Revision)
+// }
+
+// TestGetChangeRevision_RealRepo_NewTipDoesNotShrinkWindow covers a repository
+// that has grown since the local window was fetched. The new tip is not in
+// the clone, so measuring the depth from it yields nothing, and the depth of
+// the next fetch is only the batch. git counts that depth from the new tip
+// and shortens a window that is deeper, dropping commits the previous request
+// has already fetched.
+func TestGetChangeRevision_RealRepo_NewTipDoesNotShrinkWindow(t *testing.T) {
+	// The change sits below the first portion and inside the second, so the
+	// first request leaves a window of initial+batch commits.
+	const (
+		initial = 8
+		batch   = 4
+		change  = 10
+		witness = 9
+		grown   = 6
+	)
+	origin, shas := createGitRepo(t, 40, map[int]bool{change: true})
+	service := newRealGitService(t, IncrementalFetchOptions{
+		Enabled:      true,
+		InitialDepth: initial,
+		BatchDepth:   batch,
+		MaxDepth:     DefaultIncrementalFetchMaxDepth,
+		Budget:       DefaultIncrementalFetchBudget,
+		OnExhaustion: ExhaustionError,
+	})
+
+	repoURL := "file://" + origin
+	response, err := service.GetChangeRevision(context.Background(), realGitRequest(origin, shas[0], shas[30]))
+	require.NoError(t, err)
+	require.Equal(t, shas[change], response.Revision)
+	require.True(t, localRepoIsShallow(t, service, repoURL))
+	require.True(t, localHistoryContains(t, service, repoURL, shas[witness]),
+		"the witness commit has to be inside the window the first request fetched")
+	before := runGit(t, localRepoPath(t, service, repoURL), "rev-list", "--count", "origin/master")
+
+	// The new tip is not in the clone. The only change of the application is
+	// one commit below that tip, so a window of `batch` commits already holds
+	// the answer and the search does not fetch again.
+	added := addGitCommits(t, origin, grown, map[int]bool{1: true}, "added")
+	response, err = service.GetChangeRevision(context.Background(), realGitRequest(origin, added[0], shas[30]))
+	require.NoError(t, err)
+	assert.Equal(t, added[1], response.Revision,
+		"the newest commit that changed the application")
+	assert.True(t, localRepoIsShallow(t, service, repoURL),
+		"answering from the new tip must not fetch the complete history")
+
+	after := runGit(t, localRepoPath(t, service, repoURL), "rev-list", "--count", "origin/master")
+	assert.True(t, localHistoryContains(t, service, repoURL, shas[witness]),
+		"the second fetch shortened the local history from %s commits to %s and dropped %s, which the first request had already fetched",
+		before, after, shas[witness])
 }

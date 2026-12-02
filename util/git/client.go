@@ -144,6 +144,9 @@ type Client interface {
 	FetchShallow(depth int) error
 	// Unshallow restores the full history of a shallow repository.
 	Unshallow() error
+	// ListRevisionsAll lists all the locally available history of revision, newest first,
+	// and the depth of that history, the length of the longest ancestry path in it.
+	ListRevisionsAll(limit int) ([]string, int, error)
 	// ListRevisionsFrom lists the locally available history of revision, newest first,
 	// and the depth of that history, the length of the longest ancestry path in it.
 	ListRevisionsFrom(revision string, limit int) ([]string, int, error)

@@ -708,7 +708,12 @@ func (c *changeRevisionSearch) extendWindow() (complete bool, err error) {
 // window as it is.
 func (c *changeRevisionSearch) currentDepth() (int, error) {
 	if !c.gitClient.IsRevisionPresent(c.target) {
-		return 0, nil
+		_, depth, err := c.gitClient.ListRevisionsAll(0)
+		if err != nil {
+			c.service.metricsServer.IncRevListFail(c.repo.Repo, c.app, c.namespace)
+			return 0, status.Errorf(codes.Internal, "failed to measure the complete fetched history: %v", err)
+		}
+		return depth, nil
 	}
 	_, depth, err := c.gitClient.ListRevisionsFrom(c.target, 0)
 	if err != nil {

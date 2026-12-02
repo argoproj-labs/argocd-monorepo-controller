@@ -261,6 +261,46 @@ func (m *nativeGitClient) ListRevisionsFrom(revision string, limit int) ([]strin
 	return revisions, depth, nil
 }
 
+// ListRevisionsAll lists all the commits newest first, at most limit
+// of them when limit is positive. In a shallow repository the walk
+// stops at the boundary of the fetched window, so the result is the
+// part of the history that is available locally.
+//
+// It also returns the depth of the listed history, the length of the longest
+// ancestry path between the listed commits, which is the measure git counts
+// the depth of a fetch in.
+//
+// The result is deliberately not cached: unlike the range of ListRevisions, it
+// depends on how deep the local history happens to be.
+func (m *nativeGitClient) ListRevisionsAll(limit int) ([]string, int, error) {
+	cached := false
+	var err error
+
+	if m.OnRevList != nil {
+		done := m.OnRevList(m.repoURL)
+		defer func() {
+			done(cached, err == nil)
+		}()
+	}
+
+	// --parents appends the parents of every commit to its line, which is
+	// what the depth of the history is calculated from.
+	args := []string{"rev-list", "--all", "--date-order", "--parents"}
+	if limit > 0 {
+		args = append(args, "-n", strconv.Itoa(limit))
+	}
+	var out string
+	out, err = m.runCmd(args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("failed to list all the local commits: %w", err)
+	}
+	if out == "" {
+		return nil, 0, nil
+	}
+	revisions, depth := revisionsWithDepth(strings.Split(out, "\n"))
+	return revisions, depth, nil
+}
+
 // revisionsWithDepth reads the lines of `git rev-list --parents`, each of
 // which holds a commit followed by its parents, and returns the commits in the
 // order they were listed together with the length of the longest ancestry path
