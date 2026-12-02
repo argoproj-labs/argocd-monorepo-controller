@@ -189,7 +189,7 @@ func (r *fakeRepo) register(client *gitmocks.Client, root string) {
 		return append([]string(nil), window...), len(window), nil
 	})
 	client.EXPECT().ListRevisionsAll(mock.Anything).RunAndReturn(func(limit int) ([]string, int, error) {
-		window := r.commits[:]
+		window := r.commits
 		if limit > 0 && len(window) > limit {
 			window = window[:limit]
 		}
