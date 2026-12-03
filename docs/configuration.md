@@ -29,6 +29,12 @@ components, are configured using the `argocd-monorepo-cmd-params-cm` configmap.
 | reposerver.listen.address                 | "0.0.0.0"                         | Repo Server will listen on given address for incoming connections  |
 | reposerver.use.list.rev.cache             | "true"                            | Enable List Revisions requests cache                               | 
 | reposerver.use.diff.tree.cache            | "true"                            | Enable Diff Tree requests cache                                    |
+| reposerver.incremental.fetch              | "false"                           | Fetch the history of a repository in portions                      |
+| reposerver.incremental.fetch.initial.depth | "500"                             | Commits the first fetched portion of the history holds             |
+| reposerver.incremental.fetch.batch.depth  | "2000"                             | Commits every further fetched portion adds                         |
+| reposerver.incremental.fetch.max.depth    | "40000"                            | Commits of an application history the search may examine, "0" is no limit |
+| reposerver.incremental.fetch.budget       | "1m"                              | Time one incremental search may spend fetching and walking         |
+| reposerver.incremental.fetch.on.exhaustion | "full-fetch"                     | What an incremental search that ran out of budget does             |
 |-------------------------------------------|-----------------------------------|--------------------------------------------------------------------|
 
 The following parameters reuse ArgoCD configuration from ConfigMaps:
@@ -139,6 +145,61 @@ metadata:
 data:
   controller.app.resync.period: "1h"
 ```
+
+## Configure the incremental fetch
+
+On a large monorepo, fetching the whole history to calculate a
+[Change Revision](terminology.md#change-revision) often hits the git timeout:
+
+```
+git fetch origin --tags --force --prune failed fatal timeout after 1m40s
+```
+
+Incremental fetch brings that history in portions, so a typical request
+fetches only what the search needs. It is off by default. Enable it when a
+repository is too large to fetch in one request:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-monorepo-cmd-params-cm
+data:
+  reposerver.incremental.fetch: "true"
+```
+
+The repo server fetches the newest
+`reposerver.incremental.fetch.initial.depth` commits and looks there for the
+commit that changed the application. It fetches
+`reposerver.incremental.fetch.batch.depth` more commits when that commit is
+still missing. The first portion is usually enough: the change is close to
+the tip, and an application whose paths did not change keeps the revision it
+already has.
+
+Fetched history stays in the local clone, so the next request for the same
+repository continues from the depth already reached.
+
+The depth counts from the tip of every branch and tag, because the fetch
+includes all of them. A branch or tag created since the last fetch arrives at
+that same depth. Merged history holds more commits than the depth number: git
+counts generations along the longest ancestry path.
+
+The search stops after `reposerver.incremental.fetch.max.depth` commits of
+the application's history (`"0"` removes the limit), or after
+`reposerver.incremental.fetch.budget` spent fetching and walking. Keep the
+budget below `controller.repo.server.timeout.seconds`, which limits the whole
+request. `reposerver.incremental.fetch.on.exhaustion` chooses the outcome:
+
+| Value              | Behavior                                                                                               |
+|--------------------|--------------------------------------------------------------------------------------------------------|
+| `full-fetch`       | Fetch the complete history and calculate the change revision as a disabled incremental fetch would. The default. |
+| `error`            | Fail the request. The controller retries it, and the retry resumes from the depth this search reached, which is the value for a repository whose complete history cannot be fetched at all. |
+| `current-revision` | Report the current revision as the change revision, which is what the calculation does anyway when it finds no path between the two revisions. |
+
+If `monorepo_incremental_fetch_batches` stays above 1, raise the initial
+depth. `monorepo_incremental_fetch_exhausted_total` counts searches that hit
+a limit. See [Metrics](metrics.md).
+
 
 ## Configuring network policies
 
