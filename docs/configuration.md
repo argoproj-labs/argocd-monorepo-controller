@@ -30,9 +30,9 @@ components, are configured using the `argocd-monorepo-cmd-params-cm` configmap.
 | reposerver.use.list.rev.cache             | "true"                            | Enable List Revisions requests cache                               | 
 | reposerver.use.diff.tree.cache            | "true"                            | Enable Diff Tree requests cache                                    |
 | reposerver.incremental.fetch              | "false"                           | Fetch the history of a repository in portions                      |
-| reposerver.incremental.fetch.initial.depth | "50"                             | Commits the first fetched portion of the history holds             |
-| reposerver.incremental.fetch.batch.depth  | "200"                             | Commits every further fetched portion adds                         |
-| reposerver.incremental.fetch.max.depth    | "5000"                            | Commits of an application history the search may examine, "0" is no limit |
+| reposerver.incremental.fetch.initial.depth | "500"                             | Commits the first fetched portion of the history holds             |
+| reposerver.incremental.fetch.batch.depth  | "2000"                             | Commits every further fetched portion adds                         |
+| reposerver.incremental.fetch.max.depth    | "40000"                            | Commits of an application history the search may examine, "0" is no limit |
 | reposerver.incremental.fetch.budget       | "1m"                              | Time one incremental search may spend fetching and walking         |
 | reposerver.incremental.fetch.on.exhaustion | "full-fetch"                     | What an incremental search that ran out of budget does             |
 |-------------------------------------------|-----------------------------------|--------------------------------------------------------------------|
