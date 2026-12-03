@@ -45,17 +45,17 @@ Monorepo Repository Server is an internal service that Monorepo Controller uses 
 |                                         |             |                                              | timeout.                                                     |
 | --monorepo-repo-server-incremental-fetch-batch-depth | int         | ARGOCD_MONOREPO_REPO_SERVER_INCREMENTAL_FETCH_BATCH_DEPTH | Number of commits every further fetched portion of the       |
 |                                         |             |                                              | history adds. Applies only when the incremental fetch is     |
-|                                         |             |                                              | enabled. (default 200)                                       |
+|                                         |             |                                              | enabled. (default 2000)                                      |
 | --monorepo-repo-server-incremental-fetch-budget | duration    | ARGOCD_MONOREPO_REPO_SERVER_INCREMENTAL_FETCH_BUDGET | Time the incremental search of one request may spend on      |
 |                                         |             |                                              | fetching and walking the history. Keep it below the repo     |
 |                                         |             |                                              | server call timeout of the monorepo controller. (default     |
 |                                         |             |                                              | 1m0s)                                                        |
 | --monorepo-repo-server-incremental-fetch-initial-depth | int         | ARGOCD_MONOREPO_REPO_SERVER_INCREMENTAL_FETCH_INITIAL_DEPTH | Number of commits the first fetched portion of the history   |
 |                                         |             |                                              | holds. Applies only when the incremental fetch is enabled.   |
-|                                         |             |                                              | (default 50)                                                 |
+|                                         |             |                                              | (default 500)                                                |
 | --monorepo-repo-server-incremental-fetch-max-depth | int         | ARGOCD_MONOREPO_REPO_SERVER_INCREMENTAL_FETCH_MAX_DEPTH | Maximum number of commits of the history of an application   |
 |                                         |             |                                              | the incremental search may examine. Zero means no limit.     |
-|                                         |             |                                              | (default 5000)                                               |
+|                                         |             |                                              | (default 40000)                                              |
 | --monorepo-repo-server-incremental-fetch-on-exhaustion | string      | ARGOCD_MONOREPO_REPO_SERVER_INCREMENTAL_FETCH_ON_EXHAUSTION | What the incremental search does when it reaches its depth   |
 |                                         |             |                                              | or time budget without an answer. One of: full-              |
 |                                         |             |                                              | fetch,error,current-revision (default "full-fetch")          |

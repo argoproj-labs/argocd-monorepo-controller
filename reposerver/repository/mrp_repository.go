@@ -38,9 +38,9 @@ const (
 
 // Defaults of the incremental change revision search.
 const (
-	DefaultIncrementalFetchInitialDepth = 50
-	DefaultIncrementalFetchBatchDepth   = 200
-	DefaultIncrementalFetchMaxDepth     = 5000
+	DefaultIncrementalFetchInitialDepth = 500
+	DefaultIncrementalFetchBatchDepth   = 2000
+	DefaultIncrementalFetchMaxDepth     = 40000
 	DefaultIncrementalFetchBudget       = 60 * time.Second
 )
 
