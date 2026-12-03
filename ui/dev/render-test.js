@@ -602,6 +602,116 @@ check('the panel revision links to the commit, per host', () => {
     });
 });
 
+check('Azure DevOps change revisions link to commits', () => {
+    const expected = [
+        ['https://dev.azure.com/example/Platform/_git/gitops',
+            'https://dev.azure.com/example/Platform/_git/gitops/commit/'],
+        ['https://dev.azure.com/example/Platform/_git/gitops.git',
+            'https://dev.azure.com/example/Platform/_git/gitops/commit/'],
+        ['https://dev.azure.com/example/_git/gitops',
+            'https://dev.azure.com/example/_git/gitops/commit/'],
+        ['git@ssh.dev.azure.com:v3/example/Platform/gitops',
+            'https://dev.azure.com/example/Platform/_git/gitops/commit/'],
+        ['git@SSH.DEV.AZURE.COM:v3/example/Platform/gitops',
+            'https://dev.azure.com/example/Platform/_git/gitops/commit/'],
+        ['https://example.visualstudio.com/Platform/Team/_git/gitops',
+            'https://dev.azure.com/example/Platform/_git/gitops/commit/'],
+        ['https://example.visualstudio.com/DefaultCollection/Platform/_git/gitops',
+            'https://dev.azure.com/example/Platform/_git/gitops/commit/'],
+        ['https://example.visualstudio.com/defaultcollection/Platform/Team/_git/gitops',
+            'https://dev.azure.com/example/Platform/_git/gitops/commit/'],
+        ['git@vs-ssh.visualstudio.com:v3/example/Platform/gitops',
+            'https://dev.azure.com/example/Platform/_git/gitops/commit/']
+    ];
+
+    expected.forEach(([repoURL, prefix]) => {
+        const found = panelLinks(repoURL, SHA_3);
+        assert.strictEqual(found.length, 1, repoURL);
+        assert.strictEqual(found[0].href, prefix + SHA_3, repoURL);
+        assert.strictEqual(found[0].target, '_blank');
+        assert.strictEqual(found[0].rel, 'noopener noreferrer');
+    });
+});
+check('Azure DevOps branch and qualified tag links', () => {
+    const repo = 'https://dev.azure.com/example/Platform/_git/gitops';
+    assert.strictEqual(panelLinks(repo, 'refs/heads/develop')[0].href, repo + '?version=GBdevelop');
+    assert.strictEqual(panelLinks(repo, 'refs/tags/v1.0.0')[0].href, repo + '?version=GTv1.0.0');
+});
+check('invalid Azure DevOps URLs do not produce clickable revisions', () => {
+    [
+        'https://dev.azure.com/example/Platform/_git',
+        'https://dev.azure.com.example.org/example/Platform/_git/gitops',
+        'git@ssh.dev.azure.com:v3/example/Platform',
+        'https://example.visualstudio.com/DefaultCollection/Platform/_git'
+    ].forEach((repoURL) => {
+        assert.deepStrictEqual(panelLinks(repoURL, SHA_3), [], repoURL);
+    });
+});
+
+check('Azure DevOps encoded repository paths link to the correct commit', () => {
+    const repoURL = 'https://dev.azure.com/Example%20Org/Platform%20Team/_git/GitOps%20Repo.git';
+    const expected = 'https://dev.azure.com/Example%20Org/Platform%20Team/_git/GitOps%20Repo/commit/' + SHA_3;
+    assert.strictEqual(panelLinks(repoURL, SHA_3)[0].href, expected);
+});
+
+check('Azure DevOps HTTPS paths are decoded exactly once', () => {
+    const cases = [
+        [
+            'https://dev.azure.com/example/Platform%2520Team/_git/Repo%2525Name',
+            'https://dev.azure.com/example/Platform%2520Team/_git/Repo%2525Name/commit/' + SHA_3
+        ],
+        [
+            'https://dev.azure.com/example/Platform%25QA/_git/GitOps%25Repo',
+            'https://dev.azure.com/example/Platform%25QA/_git/GitOps%25Repo/commit/' + SHA_3
+        ]
+    ];
+
+    cases.forEach(([repoURL, expected]) => {
+        const found = panelLinks(repoURL, SHA_3);
+        assert.strictEqual(found.length, 1, repoURL);
+        assert.strictEqual(found[0].href, expected, repoURL);
+    });
+});
+
+check('Azure DevOps SSH URLs with .git suffix link to commits', () => {
+    const expected = 'https://dev.azure.com/example/Platform/_git/gitops/commit/' + SHA_3;
+    [
+        'git@ssh.dev.azure.com:v3/example/Platform/gitops.git',
+        'ssh://git@ssh.dev.azure.com/v3/example/Platform/gitops.git'
+    ].forEach((repoURL) => {
+        assert.strictEqual(panelLinks(repoURL, SHA_3)[0].href, expected, repoURL);
+    });
+});
+
+check('Azure DevOps rejects encoded path separators', () => {
+    [
+        'https://dev.azure.com/example/Platform/_git/repo%2Fother',
+        'https://dev.azure.com/example/Platform%2FTeam/_git/repo',
+        'git@ssh.dev.azure.com:v3/example/Platform/repo%2Fother'
+    ].forEach((repoURL) => {
+        assert.deepStrictEqual(panelLinks(repoURL, SHA_3), [], repoURL);
+    });
+});
+
+check('Azure DevOps preserves project and repository casing', () => {
+    const repoURL = 'https://EXAMPLE.visualstudio.com/DefaultCollection/MyProject/MyTeam/_git/MyRepo';
+    const expected = 'https://dev.azure.com/example/MyProject/_git/MyRepo/commit/' + SHA_3;
+    assert.strictEqual(panelLinks(repoURL, SHA_3)[0].href, expected);
+});
+
+check('Azure DevOps HTTPS URLs with an organization username', () => {
+    const source = 'https://example-org@dev.azure.com/example-org/ExampleProject/_git/gitops';
+    const repo = 'https://dev.azure.com/example-org/ExampleProject/_git/gitops';
+    const found = panelLinks(source, SHA_3);
+    assert.strictEqual(found.length, 1);
+    assert.strictEqual(found[0].href, repo + '/commit/' + SHA_3);
+});
+
+check('Azure DevOps URLs containing passwords are not linked', () => {
+    const source = 'https://user:password@dev.azure.com/example/Platform/_git/gitops';
+    assert.deepStrictEqual(panelLinks(source, SHA_3), []);
+});
+
 check('links carry the same attributes and icon as Argo CD uses', () => {
     const found = panelLinks('https://github.com/dudinea/cfrepo02.git', SHA_3);
     assert.strictEqual(found[0].target, '_blank');
