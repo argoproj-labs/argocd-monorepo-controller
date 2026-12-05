@@ -821,8 +821,6 @@ func Test_nativeGitClient_FirstDiffTree_Cache(t *testing.T) {
 	assert.Len(t, cache.files, len(revisions)-1)
 	assert.Equal(t, len(revisions)-1, cache.sets)
 
-	// The same walk now runs off the cache, and a commit the cache misses is
-	// examined as a commit without changed files.
 	cache.gets, cache.sets = 0, 0
 	var calls [][]string
 	revision, err = client.FirstDiffTree(revisions, acceptPath("app1/f.txt", &calls))
