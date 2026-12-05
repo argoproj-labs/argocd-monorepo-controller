@@ -196,10 +196,17 @@ func (m *nativeGitClient) FirstDiffTree(revisions []string, filter func(files []
 // least one. The changed files it reads are written to the cache, and the run
 // is stopped as soon as the filter accepts a revision.
 func (m *nativeGitClient) firstDiffTreeFromGit(revisions []string, filter func(files []string) bool) (string, error) {
+	var ctx context.Context
 	// A run the walk leaves before its end is killed, and the context also
 	// bounds one that does not finish in time on its own.
-	ctx, cancel := context.WithTimeout(context.Background(), utilexec.GetExecTimeout())
-	defer cancel()
+	execTimeout := utilexec.GetExecTimeout()
+	if execTimeout != time.Duration(0) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), execTimeout)
+		defer cancel()
+	} else {
+		ctx = context.Background()
+	}
 
 	// -z terminates every path with a NUL instead of quoting the paths that
 	// hold an unusual character, and the %x00 of the format puts an empty
