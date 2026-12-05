@@ -230,7 +230,7 @@ func (m *nativeGitClient) firstDiffTreeFromGit(revisions []string, filter func(f
 		answer string
 		files  = make(map[string][]string)
 	)
-	readErr := readDiffTrees(bufio.NewReader(stdout), func(revision string, changed []string) bool {
+	readErr, readComplete := readDiffTrees(bufio.NewReader(stdout), func(revision string, changed []string) bool {
 		if revision == "" || len(changed) == 0 {
 			return true
 		}
@@ -254,23 +254,22 @@ func (m *nativeGitClient) firstDiffTreeFromGit(revisions []string, filter func(f
 	_, _ = io.Copy(io.Discard, stdout)
 	waitErr := cmd.Wait()
 	log.WithFields(log.Fields{
-		"dir":       cmd.Dir,
-		"revisions": len(revisions),
-		"read":      len(files),
-		"stopped":   stopped,
-		"duration":  time.Since(start),
+		"dir":          cmd.Dir,
+		"revisions":    len(revisions),
+		"read":         len(files),
+		"stopped":      stopped,
+		"readComplete": readComplete,
+		"duration":     time.Since(start),
 	}).Debugf("%v", cmd.Args)
 
 	if readErr != nil {
 		return "", fmt.Errorf("failed to read the changed files of the %d revisions below %s: %w", len(revisions), revisions[0], readErr)
 	}
-	// The error of a run that was killed at the answer is the kill itself,
-	// and says nothing about whether the answer is good.
-	if !stopped && waitErr != nil {
-		if ctx.Err() != nil {
-			return "", fmt.Errorf("timeout after %v diffing the %d revisions below %s", utilexec.GetExecTimeout(), len(revisions), revisions[0])
+	if waitErr != nil && !readComplete {
+		if !stopped && ctx.Err() != nil {
+			return "", fmt.Errorf("Error after %v diffing the %d revisions below %s: %w", time.Since(start), len(revisions), revisions[0], ctx.Err())
 		}
-		return "", fmt.Errorf("failed to diff the %d revisions below %s: %w: %s", len(revisions), revisions[0], waitErr, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("Failed to diff the %d revisions below %s: %w: %s", len(revisions), revisions[0], waitErr, strings.TrimSpace(stderr.String()))
 	}
 	m.cacheDiffTrees(files)
 	return answer, nil
@@ -281,13 +280,17 @@ func (m *nativeGitClient) firstDiffTreeFromGit(revisions []string, filter func(f
 // to visit together with the files it changed. It stops when visit reports
 // that no further commit is wanted.
 //
-// visit returns true as long as no answer was found and iterations need to continue
+// visit() returns true as long as no answer was found and iterations need to continue
 //
 // The records are like following, without new line separators, ^@ is a zero byte:
 // ^@SHA^@    # empty, only produced when --always specified
 // ^@SHA^@\npath/filename^@
 // ^@SHA^@\npath/filename1^@path/filename2^@
-func readDiffTrees(out *bufio.Reader, visit func(revision string, files []string) bool) error {
+//
+// The function return error if a non-EOF was encountered while
+// reading The boolean return value is true when the scanning was
+// complete and answer was found (visit() returned true)
+func readDiffTrees(out *bufio.Reader, visit func(revision string, files []string) bool) (error, bool) {
 	var (
 		revision  string
 		files     []string
@@ -300,7 +303,7 @@ func readDiffTrees(out *bufio.Reader, visit func(revision string, files []string
 		if err != nil {
 			atEOF = errors.Is(err, io.EOF)
 			if !atEOF {
-				return err
+				return err, false
 			}
 		}
 		record = strings.TrimSuffix(record, "\x00")
@@ -309,12 +312,11 @@ func readDiffTrees(out *bufio.Reader, visit func(revision string, files []string
 		case atEOF:
 			// The output ends with the NUL that terminates the last path of
 			// the last commit, which closes the commit that was being read.
-			visit(revision, files)
-			return nil
+			return nil, visit(revision, files)
 		case record == "":
 			// after the first separator in the record.
 			if !visit(revision, files) {
-				return nil
+				return nil, true
 			}
 			revision, files = "", nil
 			wantHash = true
