@@ -537,33 +537,53 @@ func (c *changeRevisionSearch) listRevisionsBetween(previous string, target stri
 // they arrive with. A commit that merely sits as deep as the window of one
 // branch reaches is therefore examined like any other.
 func (c *changeRevisionSearch) scan(revisions []string, boundary map[string]bool) (string, bool, error) {
+	// The revisions down to the boundary are the ones that can be examined,
+	// and a revision an earlier portion of this search has already examined is
+	// not examined again.
+	complete := true
+	candidates := make([]string, 0, len(revisions))
 	for _, revision := range revisions {
 		if boundary[revision] {
 			c.logCtx.Debugf("revision '%s' is at the boundary of the fetched history and cannot be examined", revision)
-			return "", false, nil
+			complete = false
+			break
 		}
-
 		if c.examined[revision] {
 			continue
 		}
-		c.logCtx.Debugf("checking for changes in revision '%s'", revision)
-		files, err := c.gitClient.DiffTree(revision)
-		if err != nil {
-			c.service.metricsServer.IncDiffTreeFail(c.repo.Repo, c.app, c.namespace)
-			c.logCtx.Errorf("Difftree for revision %s returned error: %s", revision, err.Error())
-			return "", false, status.Errorf(codes.Internal, "Difftree for revision %s returned error: %s", revision, err.Error())
-		}
-		c.logCtx.Debugf("refreshpath is '%v'", c.paths)
+		candidates = append(candidates, revision)
+	}
+
+	c.logCtx.Debugf("checking %d revisions for changes in refreshpath '%v'", len(candidates), c.paths)
+	revision, err := c.gitClient.FirstDiffTree(candidates, func(files []string) bool {
 		c.logCtx.Debugf("files are '%v'", files)
-		c.examined[revision] = true
-		if len(files) == 0 {
-			continue
-		}
-		if argopath.AppFilesHaveChanged(c.paths, files) {
-			return revision, true, nil
+		return argopath.AppFilesHaveChanged(c.paths, files)
+	})
+	if err != nil {
+		c.service.metricsServer.IncDiffTreeFail(c.repo.Repo, c.app, c.namespace)
+		c.logCtx.Errorf("Difftree of %d revisions below %s returned error: %s", len(candidates), c.target, err.Error())
+		return "", false, status.Errorf(codes.Internal, "Difftree of %d revisions below %s returned error: %s", len(candidates), c.target, err.Error())
+	}
+
+	// The revisions below the answer were not examined, so a later portion of
+	// this search is free to examine them.
+	c.markExamined(candidates, revision)
+	if revision != "" {
+		return revision, true, nil
+	}
+	return "", complete, nil
+}
+
+// markExamined records the candidates of a scan down to the revision it
+// answered with, which are the ones whose changed files it read. An empty
+// revision records all of them.
+func (c *changeRevisionSearch) markExamined(candidates []string, revision string) {
+	for _, candidate := range candidates {
+		c.examined[candidate] = true
+		if candidate == revision {
+			return
 		}
 	}
-	return "", true, nil
 }
 
 // exhausted applies the configured behavior for a search that could not answer

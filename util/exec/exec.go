@@ -52,6 +52,10 @@ func initTimeout() {
 	}
 }
 
+func GetExecTimeout() time.Duration {
+	return timeout
+}
+
 func Run(cmd *exec.Cmd) (string, error) {
 	return RunWithRedactor(cmd, nil)
 }

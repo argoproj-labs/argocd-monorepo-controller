@@ -133,6 +133,11 @@ type Client interface {
 	CommitAndPush(branch, message string) (string, error)
 	ListRevisions(revision string, targetRevision string, useCache bool) ([]string, error)
 	DiffTree(targetRevision string) ([]string, error)
+	// FirstDiffTree returns the first of the revisions, in the order they are given,
+	// whose changed files the filter accepts, reading them from a single run of git
+	// that is stopped at the answer. It returns an empty revision when the filter
+	// accepts none.
+	FirstDiffTree(revisions []string, filter func(files []string) bool) (string, error)
 	// IsShallow reports whether the local repository holds a truncated history.
 	IsShallow() (bool, error)
 	// HasCommits reports whether the local repository holds any commit.
@@ -1110,6 +1115,23 @@ func (m *nativeGitClient) runCredentialedCmd(args ...string) error {
 }
 
 func (m *nativeGitClient) runCmdOutput(cmd *exec.Cmd, ropts runOpts) (string, error) {
+	m.prepareCmd(cmd)
+	opts := executil.ExecRunOpts{
+		TimeoutBehavior: executil.TimeoutBehavior{
+			Signal:     syscall.SIGTERM,
+			ShouldWait: true,
+		},
+		SkipErrorLogging: ropts.SkipErrorLogging,
+		CaptureStderr:    ropts.CaptureStderr,
+	}
+	return executil.RunWithExecRunOpts(cmd, opts)
+}
+
+// prepareCmd gives a command the working directory and the environment every
+// Git command of the client runs with. It is split out of runCmdOutput so that
+// a command whose output is consumed as it arrives, rather than collected,
+// runs with the same environment.
+func (m *nativeGitClient) prepareCmd(cmd *exec.Cmd) {
 	cmd.Dir = m.root
 	cmd.Env = append(os.Environ(), cmd.Env...)
 	// Set $HOME to nowhere, so we can execute Git regardless of any external
@@ -1141,13 +1163,4 @@ func (m *nativeGitClient) runCmdOutput(cmd *exec.Cmd, ropts runOpts) (string, er
 		}
 	}
 	cmd.Env = proxy.UpsertEnv(cmd, m.proxy, m.noProxy)
-	opts := executil.ExecRunOpts{
-		TimeoutBehavior: executil.TimeoutBehavior{
-			Signal:     syscall.SIGTERM,
-			ShouldWait: true,
-		},
-		SkipErrorLogging: ropts.SkipErrorLogging,
-		CaptureStderr:    ropts.CaptureStderr,
-	}
-	return executil.RunWithExecRunOpts(cmd, opts)
 }

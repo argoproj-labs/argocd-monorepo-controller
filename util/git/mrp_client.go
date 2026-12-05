@@ -1,12 +1,22 @@
 package git
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
+
+	log "github.com/sirupsen/logrus"
+
+	utilexec "github.com/argoproj/argo-cd/v3/util/exec"
 )
 
 // WithListRevisionsCache sets list revisions cacher
@@ -125,6 +135,235 @@ func (m *nativeGitClient) DiffTree(targetRevision string) ([]string, error) {
 		_ = m.diffTreeCache.SetDiffTree(m.repoURL, targetRevision, files)
 	}
 	return files, nil
+}
+
+// FirstDiffTree returns the first of the given revisions, in the order they
+// are given, whose changed files the filter accepts, and an empty revision
+// when the filter accepts none of them.
+//
+// The changed files of the revisions are read from a single
+// `git diff-tree --stdin` run whose output is consumed as it arrives, so a
+// walk of any length costs one git process, and the run is stopped as soon as
+// the filter accepts a revision. git is therefore only left to read as far
+// past the answer as the output it has already written into the pipe, which
+// is nothing at all while the walk keeps up with it.
+//
+// git reports no changed files for a merge commit, for a root commit, and for
+// a commit at the boundary of a shallow history, whose parents are missing
+// locally. Such a revision is never the answer, and the filter is not called
+// for it. Note that git also reports no changed files for a revision that is
+// missing from the local repository altogether: unlike DiffTree, which fails
+// on one, `git diff-tree --stdin` passes over it without a word, so the
+// revisions have to be ones the local repository holds.
+func (m *nativeGitClient) FirstDiffTree(revisions []string, filter func(files []string) bool) (string, error) {
+	for _, revision := range revisions {
+		if !IsCommitSHA(revision) {
+			return "", errors.New("invalid revision provided, must be SHA")
+		}
+	}
+
+	cached := true
+	var err error
+	if m.OnDiffTree != nil {
+		done := m.OnDiffTree(m.repoURL)
+		defer func() {
+			done(cached, err == nil)
+		}()
+	}
+
+	// The cache answers the walk as far as it holds it. The revisions below
+	// the first one it misses are all read from the git run, including the
+	// ones the cache happens to hold: the run reads them in the order they
+	// are given, and a tree diff it has the objects open for costs less than
+	// a round trip to the cache.
+	for i, revision := range revisions {
+		files, hit := m.cachedDiffTree(revision)
+		if !hit {
+			cached = false
+			var answer string
+			answer, err = m.firstDiffTreeFromGit(revisions[i:], filter)
+			return answer, err
+		}
+		if len(files) > 0 && filter(files) {
+			return revision, nil
+		}
+	}
+	return "", nil
+}
+
+// firstDiffTreeFromGit answers FirstDiffTree from a single
+// `git diff-tree --stdin` run over the given revisions, of which there is at
+// least one. The changed files it reads are written to the cache, and the run
+// is stopped as soon as the filter accepts a revision.
+func (m *nativeGitClient) firstDiffTreeFromGit(revisions []string, filter func(files []string) bool) (string, error) {
+	// A run the walk leaves before its end is killed, and the context also
+	// bounds one that does not finish in time on its own.
+	ctx, cancel := context.WithTimeout(context.Background(), utilexec.GetExecTimeout())
+	defer cancel()
+
+	// -z terminates every path with a NUL instead of quoting the paths that
+	// hold an unusual character, and the %x00 of the format puts an empty
+	// record in front of the hash of every commit. A commit header is told
+	// apart from a path by that marker rather than by its shape, which a path
+	// could imitate: a path may hold anything but a NUL.
+	cmd := exec.CommandContext(ctx, "git", "diff-tree", "--name-only", "-r", "-z", "--format=%x00%H", "--stdin")
+	cmd.Stdin = strings.NewReader(strings.Join(revisions, "\n") + "\n")
+	// The revisions are fed to the run by a goroutine of the os/exec package,
+	// which a run that is killed before it has read them all leaves blocked
+	// on a write until the kill reaches it. WaitDelay keeps Wait from waiting
+	// on that goroutine indefinitely.
+	cmd.WaitDelay = time.Minute
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	m.prepareCmd(cmd)
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", fmt.Errorf("failed to open the output of %v: %w", cmd.Args, err)
+	}
+	start := time.Now()
+	if err := cmd.Start(); err != nil {
+		return "", fmt.Errorf("failed to start %v: %w", cmd.Args, err)
+	}
+
+	var (
+		answer string
+		files  = make(map[string][]string)
+	)
+	readErr := readDiffTrees(bufio.NewReader(stdout), func(revision string, changed []string) bool {
+		if revision == "" || len(changed) == 0 {
+			return true
+		}
+		files[revision] = changed
+		if filter(changed) {
+			answer = revision
+			return false
+		}
+		return true
+	})
+
+	// The run is killed when the walk left it before its end, so that it does
+	// not go on reading revisions whose answer is no longer wanted. The pipe
+	// is drained either way: it holds whatever git wrote into it before it
+	// was killed, and Wait cannot return while a write of git is blocked on a
+	// pipe nobody reads.
+	stopped := answer != "" || readErr != nil
+	if stopped {
+		_ = cmd.Process.Kill()
+	}
+	_, _ = io.Copy(io.Discard, stdout)
+	waitErr := cmd.Wait()
+	log.WithFields(log.Fields{
+		"dir":       cmd.Dir,
+		"revisions": len(revisions),
+		"read":      len(files),
+		"stopped":   stopped,
+		"duration":  time.Since(start),
+	}).Debugf("%v", cmd.Args)
+
+	if readErr != nil {
+		return "", fmt.Errorf("failed to read the changed files of the %d revisions below %s: %w", len(revisions), revisions[0], readErr)
+	}
+	// The error of a run that was killed at the answer is the kill itself,
+	// and says nothing about whether the answer is good.
+	if !stopped && waitErr != nil {
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("timeout after %v diffing the %d revisions below %s", utilexec.GetExecTimeout(), len(revisions), revisions[0])
+		}
+		return "", fmt.Errorf("failed to diff the %d revisions below %s: %w: %s", len(revisions), revisions[0], waitErr, strings.TrimSpace(stderr.String()))
+	}
+	m.cacheDiffTrees(files)
+	return answer, nil
+}
+
+// readDiffTrees reads the commits of the output of `git diff-tree --stdin`,
+// which arrive in the order the revisions were given, and hands each of them
+// to visit together with the files it changed. It stops when visit reports
+// that no further commit is wanted.
+//
+// visit returns true as long as no answer was found and iterations need to continue
+//
+// The records are like following, without new line separators, ^@ is a zero byte:
+// ^@SHA^@    # empty, only produced when --always specified
+// ^@SHA^@\npath/filename^@
+// ^@SHA^@\npath/filename1^@path/filename2^@
+func readDiffTrees(out *bufio.Reader, visit func(revision string, files []string) bool) error {
+	var (
+		revision  string
+		files     []string
+		wantHash  bool // signal to read revision
+		firstPath bool // signal to read first path
+	)
+	for {
+		atEOF := false
+		record, err := out.ReadString(0)
+		if err != nil {
+			atEOF = errors.Is(err, io.EOF)
+			if !atEOF {
+				return err
+			}
+		}
+		record = strings.TrimSuffix(record, "\x00")
+
+		switch {
+		case atEOF:
+			// The output ends with the NUL that terminates the last path of
+			// the last commit, which closes the commit that was being read.
+			visit(revision, files)
+			return nil
+		case record == "":
+			// after the first separator in the record.
+			if !visit(revision, files) {
+				return nil
+			}
+			revision, files = "", nil
+			wantHash = true
+		case wantHash:
+			revision, wantHash, firstPath = record, false, true
+		case revision != "":
+			if firstPath {
+				// The newline that ends the header line of the commit is
+				// carried at the front of the first path of its diff.
+				record = strings.TrimPrefix(record, "\n")
+				firstPath = false
+				if record == "" {
+					continue
+				}
+			}
+			files = append(files, record)
+		}
+	}
+}
+
+// cachedDiffTree returns the changed files the cache holds for the revision,
+// and reports whether it holds them at all.
+func (m *nativeGitClient) cachedDiffTree(revision string) ([]string, bool) {
+	if !m.useDiffTreeCache || m.diffTreeCache == nil {
+		return nil, false
+	}
+	files, err := m.diffTreeCache.GetDiffTree(m.repoURL, revision)
+	if err != nil {
+		return nil, false
+	}
+	return files, true
+}
+
+// cacheDiffTrees writes the changed files of the given revisions to the cache.
+//
+// A revision that changed no file is deliberately never cached: git also
+// reports no changed files for a commit whose parents are missing from a
+// shallow history, so an empty result is not a property of the commit but of
+// how much of the history happens to be on disk, and caching it would outlive
+// the fetch that fills the gap.
+func (m *nativeGitClient) cacheDiffTrees(changed map[string][]string) {
+	if !m.useDiffTreeCache || m.diffTreeCache == nil {
+		return
+	}
+	for revision, files := range changed {
+		if len(files) > 0 {
+			_ = m.diffTreeCache.SetDiffTree(m.repoURL, revision, files)
+		}
+	}
 }
 
 // IsShallow reports whether the local repository holds a truncated history.

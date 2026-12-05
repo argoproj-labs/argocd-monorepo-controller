@@ -96,10 +96,12 @@ The initial controller version will only work for applications that
 have the `argocd.argoproj.io/manifest-generate-paths` annotation
 defined.  It will get list of revisions between currently synchronizing
 (or last synchronized) git revision and previously synchronized 
-git revision. Then it will use git `diff-tree` operation to each
-revision in the list to determine if there are changed files and
-will filter that list against the paths from the
-`manifest-generate-paths` annotation.
+git revision. Then it will use a single git `diff-tree` invocation,
+which reads the revisions in the list from its standard input, to
+determine if there are changed files and will filter that list
+against the paths from the `manifest-generate-paths` annotation. The
+invocation is stopped as soon as a revision with relevant changes is
+found.
 
 ## The Controller Components
 

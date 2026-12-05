@@ -600,6 +600,72 @@ func (_c *Client_FetchShallow_Call) RunAndReturn(run func(depth int) error) *Cli
 	return _c
 }
 
+// FirstDiffTree provides a mock function for the type Client
+func (_mock *Client) FirstDiffTree(revisions []string, filter func(files []string) bool) (string, error) {
+	ret := _mock.Called(revisions, filter)
+
+	if len(ret) == 0 {
+		panic("no return value specified for FirstDiffTree")
+	}
+
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func([]string, func(files []string) bool) (string, error)); ok {
+		return returnFunc(revisions, filter)
+	}
+	if returnFunc, ok := ret.Get(0).(func([]string, func(files []string) bool) string); ok {
+		r0 = returnFunc(revisions, filter)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func([]string, func(files []string) bool) error); ok {
+		r1 = returnFunc(revisions, filter)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// Client_FirstDiffTree_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FirstDiffTree'
+type Client_FirstDiffTree_Call struct {
+	*mock.Call
+}
+
+// FirstDiffTree is a helper method to define mock.On call
+//   - revisions []string
+//   - filter func(files []string) bool
+func (_e *Client_Expecter) FirstDiffTree(revisions any, filter any) *Client_FirstDiffTree_Call {
+	return &Client_FirstDiffTree_Call{Call: _e.mock.On("FirstDiffTree", revisions, filter)}
+}
+
+func (_c *Client_FirstDiffTree_Call) Run(run func(revisions []string, filter func(files []string) bool)) *Client_FirstDiffTree_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 []string
+		if args[0] != nil {
+			arg0 = args[0].([]string)
+		}
+		var arg1 func(files []string) bool
+		if args[1] != nil {
+			arg1 = args[1].(func(files []string) bool)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *Client_FirstDiffTree_Call) Return(s string, err error) *Client_FirstDiffTree_Call {
+	_c.Call.Return(s, err)
+	return _c
+}
+
+func (_c *Client_FirstDiffTree_Call) RunAndReturn(run func(revisions []string, filter func(files []string) bool) (string, error)) *Client_FirstDiffTree_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // HasCommits provides a mock function for the type Client
 func (_mock *Client) HasCommits() (bool, error) {
 	ret := _mock.Called()

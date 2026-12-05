@@ -1,8 +1,10 @@
 package git
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -600,4 +602,264 @@ func Test_nativeGitClient_ListRevisionsAll_DepthOfWindow(t *testing.T) {
 	require.False(t, client.IsRevisionPresent(absent), "the commit lies below the boundary of the window")
 	_, _, err = client.ListRevisionsFrom(absent, 0)
 	require.Error(t, err)
+}
+
+// commitRevisions returns the revisions of the branch the repository has
+// checked out, newest first. It is read from the origin, which is the only one
+// of the two repositories of a test that has a work tree.
+func commitRevisions(t *testing.T, repo string) []string {
+	t.Helper()
+	out, err := outputCmd(repo, "git", "rev-list", "HEAD")
+	require.NoError(t, err)
+	return strings.Fields(string(out))
+}
+
+// acceptPath returns a FirstDiffTree filter that accepts a commit that changed
+// the given path.
+func acceptPath(path string, calls *[][]string) func([]string) bool {
+	return func(files []string) bool {
+		if calls != nil {
+			*calls = append(*calls, files)
+		}
+		return slices.Contains(files, path)
+	}
+}
+
+func Test_nativeGitClient_FirstDiffTree(t *testing.T) {
+	origin := createTestRepo(t, 9)
+	client := newTestClient(t, origin)
+	require.NoError(t, client.Fetch(""))
+	revisions := commitRevisions(t, origin)
+	require.Len(t, revisions, 9)
+
+	t.Run("returns the newest revision the filter accepts", func(t *testing.T) {
+		// createTestRepo writes to app1, app2 and app0 in turn, so of its nine
+		// commits the seventh is the newest one that touched app1.
+		var calls [][]string
+		revision, err := client.FirstDiffTree(revisions, acceptPath("app1/f.txt", &calls))
+		require.NoError(t, err)
+		assert.Equal(t, revisions[2], revision, "commit 7 of 9 is the newest one that changed app1")
+		assert.Equal(t, [][]string{{"app0/f.txt"}, {"app2/f.txt"}, {"app1/f.txt"}}, calls,
+			"the filter sees the changed files of the revisions down to the answer, and of no other")
+	})
+
+	t.Run("filter accepts none", func(t *testing.T) {
+		revision, err := client.FirstDiffTree(revisions, acceptPath("nowhere/f.txt", nil))
+		require.NoError(t, err)
+		assert.Empty(t, revision)
+	})
+
+	t.Run("no revisions", func(t *testing.T) {
+		revision, err := client.FirstDiffTree(nil, func([]string) bool {
+			t.Error("the filter was called without a revision to examine")
+			return true
+		})
+		require.NoError(t, err)
+		assert.Empty(t, revision)
+	})
+
+	t.Run("invalid revision", func(t *testing.T) {
+		_, err := client.FirstDiffTree([]string{revisions[0], "HEAD~1"}, acceptPath("app1/f.txt", nil))
+		require.ErrorContains(t, err, "must be SHA")
+	})
+
+	t.Run("reads the same changed files as DiffTree", func(t *testing.T) {
+		for _, revision := range revisions {
+			files, err := client.DiffTree(revision)
+			require.NoError(t, err)
+			var seen [][]string
+			first, err := client.FirstDiffTree([]string{revision}, acceptPath("nowhere/f.txt", &seen))
+			require.NoError(t, err)
+			assert.Empty(t, first)
+			if len(files) == 0 {
+				// The root commit of the repository, which the filter is
+				// not called for.
+				assert.Empty(t, seen, "revision %s", revision)
+				continue
+			}
+			require.Len(t, seen, 1)
+			assert.Equal(t, files, seen[0], "revision %s", revision)
+		}
+	})
+}
+
+// Test_nativeGitClient_FirstDiffTree_LongWalk covers a walk long enough that
+// git has to be fed its revisions while its output is being read, which is
+// what a single run of it over a whole range comes down to.
+func Test_nativeGitClient_FirstDiffTree_LongWalk(t *testing.T) {
+	const commits = 250
+	origin := createTestRepo(t, commits)
+	client := newTestClient(t, origin)
+	require.NoError(t, client.Fetch(""))
+	revisions := commitRevisions(t, origin)
+	require.Len(t, revisions, commits)
+
+	// The answer sits near the bottom of the walk, so the run is read almost
+	// to its end. Every commit of the repository but its root one changed a
+	// file, so the filter is called once per revision and the revision it
+	// accepts is the one at that position of the walk.
+	want := commits - 3
+	var calls int
+	revision, err := client.FirstDiffTree(revisions, func([]string) bool {
+		calls++
+		return calls == want
+	})
+	require.NoError(t, err)
+	assert.Equal(t, revisions[want-1], revision, "the walk reads the run almost to its end")
+	assert.Equal(t, want, calls, "the filter is not called past the answer")
+}
+
+// Test_nativeGitClient_FirstDiffTree_MergeAndRootCommits pins that a commit
+// git reports no changed files for is never the answer: a merge commit, a root
+// commit, and an empty commit are passed over instead of ending the walk.
+func Test_nativeGitClient_FirstDiffTree_MergeAndRootCommits(t *testing.T) {
+	origin := t.TempDir()
+	require.NoError(t, runCmd(origin, "git", "init", "--initial-branch=master"))
+	require.NoError(t, runCmd(origin, "git", "config", "user.email", "test@example.com"))
+	require.NoError(t, runCmd(origin, "git", "config", "user.name", "test"))
+	write := func(dir, content string) {
+		require.NoError(t, os.MkdirAll(filepath.Join(origin, dir), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(origin, dir, "f.txt"), []byte(content), 0o644))
+		require.NoError(t, runCmd(origin, "git", "add", "-A"))
+		require.NoError(t, runCmd(origin, "git", "commit", "-m", dir+" "+content))
+	}
+	write("app0", "root")
+	write("app1", "wanted")
+	require.NoError(t, runCmd(origin, "git", "checkout", "-b", "side", "HEAD~1"))
+	write("app2", "side")
+	require.NoError(t, runCmd(origin, "git", "checkout", "master"))
+	require.NoError(t, runCmd(origin, "git", "merge", "--no-ff", "-m", "merge", "side"))
+	require.NoError(t, runCmd(origin, "git", "commit", "--allow-empty", "-m", "empty"))
+
+	client := newTestClient(t, origin)
+	require.NoError(t, client.Fetch(""))
+
+	// The walk follows the first parents only, so it holds the empty commit,
+	// the merge, the commit that wrote app1 and the root commit, and leaves
+	// the commit of the side branch out.
+	out, err := outputCmd(origin, "git", "rev-list", "--first-parent", "HEAD")
+	require.NoError(t, err)
+	revisions := strings.Fields(string(out))
+	require.Len(t, revisions, 4)
+
+	// The empty commit, the merge and the root commit all report no changed
+	// files, so the only revision that can answer is the one that wrote app1.
+	revision, err := client.FirstDiffTree(revisions, func(files []string) bool {
+		return len(files) > 0
+	})
+	require.NoError(t, err)
+	assert.Equal(t, revisions[2], revision)
+}
+
+// Test_nativeGitClient_FirstDiffTree_ShallowBoundary covers the counterpart of
+// Test_nativeGitClient_DiffTree_ShallowBoundary: a commit at the boundary of a
+// shallow history reports no changed files here as well, so the caller has to
+// keep it out of the walk.
+func Test_nativeGitClient_FirstDiffTree_ShallowBoundary(t *testing.T) {
+	origin := createTestRepo(t, 9)
+	client := newTestClient(t, origin)
+	require.NoError(t, client.FetchShallow(3))
+
+	boundaries, err := client.ShallowBoundaries()
+	require.NoError(t, err)
+	require.Len(t, boundaries, 1)
+
+	var seen [][]string
+	revision, err := client.FirstDiffTree(boundaries, acceptPath("app0/f.txt", &seen))
+	require.NoError(t, err)
+	assert.Empty(t, revision, "the boundary commit reports no changed files although it changed one")
+	assert.Empty(t, seen, "the filter is not called for a revision without changed files")
+
+	// The same commit reports its changed files once its parent is available.
+	require.NoError(t, client.FetchShallow(6))
+	revision, err = client.FirstDiffTree(boundaries, func([]string) bool { return true })
+	require.NoError(t, err)
+	assert.Equal(t, boundaries[0], revision)
+}
+
+// fakeDiffTreeCache is the diff tree cache of a client under test. It counts
+// its reads and writes so that a test can tell what was answered from it.
+type fakeDiffTreeCache struct {
+	files map[string][]string
+	gets  int
+	sets  int
+}
+
+func (c *fakeDiffTreeCache) GetDiffTree(_, revision string) ([]string, error) {
+	c.gets++
+	if files, ok := c.files[revision]; ok {
+		return files, nil
+	}
+	return nil, errors.New("cache miss")
+}
+
+func (c *fakeDiffTreeCache) SetDiffTree(_, revision string, files []string) error {
+	c.sets++
+	c.files[revision] = files
+	return nil
+}
+
+// Test_nativeGitClient_FirstDiffTree_Cache covers the diff tree cache: an
+// answer the cache holds costs no git at all, and what git is asked for ends
+// up in the cache.
+func Test_nativeGitClient_FirstDiffTree_Cache(t *testing.T) {
+	origin := createTestRepo(t, 9)
+	cache := &fakeDiffTreeCache{files: map[string][]string{}}
+	client, err := NewClientExt("file://"+origin, t.TempDir(), NopCreds{}, true, false, "", "", WithDiffTreeCache(cache))
+	require.NoError(t, err)
+	require.NoError(t, client.Init())
+	require.NoError(t, client.Fetch(""))
+	revisions := commitRevisions(t, origin)
+
+	// Nothing is cached yet, so the whole walk is read from git. The root
+	// commit, which git reports no changed files for, is not written to the
+	// cache: an empty result says as much about how much of the history is on
+	// disk as it does about the commit.
+	revision, err := client.FirstDiffTree(revisions, acceptPath("nowhere/f.txt", nil))
+	require.NoError(t, err)
+	assert.Empty(t, revision)
+	assert.Len(t, cache.files, len(revisions)-1)
+	assert.Equal(t, len(revisions)-1, cache.sets)
+
+	// The same walk now runs off the cache, and a commit the cache misses is
+	// examined as a commit without changed files.
+	cache.gets, cache.sets = 0, 0
+	var calls [][]string
+	revision, err = client.FirstDiffTree(revisions, acceptPath("app1/f.txt", &calls))
+	require.NoError(t, err)
+	assert.Equal(t, revisions[2], revision)
+	assert.Equal(t, [][]string{{"app0/f.txt"}, {"app2/f.txt"}, {"app1/f.txt"}}, calls,
+		"the cache answers the walk with the changed files git read before")
+	assert.Equal(t, 3, cache.gets, "the cache is read for the revisions down to the answer and no further")
+	assert.Zero(t, cache.sets, "a walk the cache answers writes nothing back")
+}
+
+// Test_nativeGitClient_FirstDiffTree_StopsEarly covers a walk that leaves the
+// git run long before its end. The run is killed so that it stops reading
+// revisions whose answer is no longer wanted, and the kill must not be taken
+// for a failure of the diff.
+func Test_nativeGitClient_FirstDiffTree_StopsEarly(t *testing.T) {
+	const commits = 250
+	origin := createTestRepo(t, commits)
+	cache := &fakeDiffTreeCache{files: map[string][]string{}}
+	client, err := NewClientExt("file://"+origin, t.TempDir(), NopCreds{}, true, false, "", "", WithDiffTreeCache(cache))
+	require.NoError(t, err)
+	require.NoError(t, client.Init())
+	require.NoError(t, client.Fetch(""))
+	revisions := commitRevisions(t, origin)
+	require.Len(t, revisions, commits)
+
+	var calls int
+	revision, err := client.FirstDiffTree(revisions, func([]string) bool {
+		calls++
+		return true
+	})
+	require.NoError(t, err)
+	assert.Equal(t, revisions[0], revision, "the walk ends at the first revision the filter accepts")
+	assert.Equal(t, 1, calls)
+
+	// Only the revisions the walk read are written to the cache, and it read
+	// no further than the answer. Whatever git wrote into the pipe past it is
+	// discarded instead of parsed.
+	assert.Len(t, cache.files, 1, "the run was stopped instead of read to its end")
 }
