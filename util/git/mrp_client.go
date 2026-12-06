@@ -241,7 +241,9 @@ func (m *nativeGitClient) firstDiffTreeFromGit(revisions []string, filter func(f
 		if revision == "" || len(changed) == 0 {
 			return true
 		}
-		files[revision] = changed
+		if m.useDiffTreeCache {
+			files[revision] = changed
+		}
 		if filter(changed) {
 			answer = revision
 			return false
@@ -263,7 +265,7 @@ func (m *nativeGitClient) firstDiffTreeFromGit(revisions []string, filter func(f
 	log.WithFields(log.Fields{
 		"dir":          cmd.Dir,
 		"revisions":    len(revisions),
-		"read":         len(files),
+		"cacheEntries": len(files),
 		"stopped":      stopped,
 		"readComplete": readComplete,
 		"duration":     time.Since(start),
