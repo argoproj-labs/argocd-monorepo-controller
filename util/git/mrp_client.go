@@ -237,7 +237,7 @@ func (m *nativeGitClient) firstDiffTreeFromGit(revisions []string, filter func(f
 		answer string
 		files  = make(map[string][]string)
 	)
-	readErr, readComplete := readDiffTrees(bufio.NewReader(stdout), func(revision string, changed []string) bool {
+	readComplete, readErr := readDiffTrees(bufio.NewReader(stdout), func(revision string, changed []string) bool {
 		if revision == "" || len(changed) == 0 {
 			return true
 		}
@@ -276,9 +276,9 @@ func (m *nativeGitClient) firstDiffTreeFromGit(revisions []string, filter func(f
 	}
 	if waitErr != nil && !readComplete {
 		if !stopped && ctx.Err() != nil {
-			return "", fmt.Errorf("Error after %v diffing the %d revisions below %s: %w", time.Since(start), len(revisions), revisions[0], ctx.Err())
+			return "", fmt.Errorf("error after %v diffing the %d revisions below %s: %w", time.Since(start), len(revisions), revisions[0], ctx.Err())
 		}
-		return "", fmt.Errorf("Failed to diff the %d revisions below %s: %w: %s", len(revisions), revisions[0], waitErr, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("failed to diff the %d revisions below %s: %w: %s", len(revisions), revisions[0], waitErr, strings.TrimSpace(stderr.String()))
 	}
 	m.cacheDiffTrees(files)
 	return answer, nil
@@ -299,7 +299,7 @@ func (m *nativeGitClient) firstDiffTreeFromGit(revisions []string, filter func(f
 // The function return error if a non-EOF was encountered while
 // reading The boolean return value is true when the scanning was
 // complete and answer was found (visit() returned true)
-func readDiffTrees(out *bufio.Reader, visit func(revision string, files []string) bool) (error, bool) {
+func readDiffTrees(out *bufio.Reader, visit func(revision string, files []string) bool) (bool, error) {
 	var (
 		revision  string
 		files     []string
@@ -312,7 +312,7 @@ func readDiffTrees(out *bufio.Reader, visit func(revision string, files []string
 		if err != nil {
 			atEOF = errors.Is(err, io.EOF)
 			if !atEOF {
-				return err, false
+				return false, err
 			}
 		}
 		record = strings.TrimSuffix(record, "\x00")
@@ -321,11 +321,11 @@ func readDiffTrees(out *bufio.Reader, visit func(revision string, files []string
 		case atEOF:
 			// The output ends with the NUL that terminates the last path of
 			// the last commit, which closes the commit that was being read.
-			return nil, visit(revision, files)
+			return visit(revision, files), nil
 		case record == "":
 			// after the first separator in the record.
 			if !visit(revision, files) {
-				return nil, true
+				return true, nil
 			}
 			revision, files = "", nil
 			wantHash = true
