@@ -119,7 +119,7 @@ func (m *nativeGitClient) DiffTree(targetRevision string) ([]string, error) {
 	}
 
 	var out string
-	out, err = m.runCmd("diff-tree", "--no-commit-id", "--name-only", "-r", targetRevision)
+	out, err = m.runCmd("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", targetRevision)
 	if err != nil {
 		return nil, fmt.Errorf("failed to diff %s: %w", targetRevision, err)
 	}
@@ -127,8 +127,8 @@ func (m *nativeGitClient) DiffTree(targetRevision string) ([]string, error) {
 	if out == "" {
 		return []string{}, nil
 	}
-
-	files := strings.Split(out, "\n")
+	out = strings.TrimSuffix(out, "\x00")
+	files := strings.Split(out, "\x00")
 
 	// Cache successful results with non-zero length
 	if err == nil && len(files) > 0 && m.useDiffTreeCache && m.diffTreeCache != nil {
