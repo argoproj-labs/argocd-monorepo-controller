@@ -223,7 +223,7 @@ func (r *fakeRepo) register(client *gitmocks.Client, root string) {
 		}
 		return revisions, nil
 	})
-	client.EXPECT().DiffTree(mock.Anything).RunAndReturn(func(revision string) ([]string, error) {
+	diffTree := func(revision string) []string {
 		r.diffed[revision]++
 		if r.onDiff != nil {
 			r.onDiff()
@@ -231,9 +231,29 @@ func (r *fakeRepo) register(client *gitmocks.Client, root string) {
 		// A commit at the boundary of a shallow history has no parent
 		// locally, so git reports no changed files for it.
 		if revision == r.boundary() {
-			return nil, nil
+			return nil
 		}
-		return r.changed[revision], nil
+		return r.changed[revision]
+	}
+	client.EXPECT().DiffTree(mock.Anything).RunAndReturn(func(revision string) ([]string, error) {
+		return diffTree(revision), nil
+	})
+	client.EXPECT().FirstDiffTree(mock.Anything, mock.Anything).RunAndReturn(func(revisions []string, filter func([]string) bool) (string, error) {
+		for _, revision := range revisions {
+			if !git.IsCommitSHA(revision) {
+				return "", errors.New("invalid revision provided, must be SHA")
+			}
+		}
+		for _, revision := range revisions {
+			files := diffTree(revision)
+			// git reports no changed files for a commit at the boundary of a
+			// shallow history and for a merge commit, and the filter is not
+			// called for such a commit.
+			if len(files) > 0 && filter(files) {
+				return revision, nil
+			}
+		}
+		return "", nil
 	})
 }
 
