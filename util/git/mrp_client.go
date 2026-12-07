@@ -213,7 +213,7 @@ func (m *nativeGitClient) firstDiffTreeFromGit(revisions []string, filter func(f
 	// record in front of the hash of every commit. A commit header is told
 	// apart from a path by that marker rather than by its shape, which a path
 	// could imitate: a path may hold anything but a NUL.
-	cmd := exec.CommandContext(ctx, "git", "diff-tree", "--name-only", "-r", "-z", "--format=%x00%H", "--stdin")
+	cmd := exec.CommandContext(ctx, "git", "diff-tree", "--name-only", "-r", "-z", "-m", "--format=%x00%H", "--stdin")
 	cmd.Stdin = strings.NewReader(strings.Join(revisions, "\n") + "\n")
 	// The revisions are fed to the run by a goroutine of the os/exec package,
 	// which a run that is killed before it has read them all leaves blocked

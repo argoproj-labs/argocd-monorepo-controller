@@ -17,10 +17,7 @@ import (
 // of which changes a file in one of three application directories.
 func createTestRepo(t *testing.T, commits int) string {
 	t.Helper()
-	origin := t.TempDir()
-	require.NoError(t, runCmd(origin, "git", "init", "--initial-branch=master"))
-	require.NoError(t, runCmd(origin, "git", "config", "user.email", "test@example.com"))
-	require.NoError(t, runCmd(origin, "git", "config", "user.name", "test"))
+	origin := initTestRepo(t)
 	for i := 1; i <= commits; i++ {
 		dir := filepath.Join(origin, "app"+strconv.Itoa(i%3))
 		require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -36,6 +33,14 @@ func createTestRepo(t *testing.T, commits int) string {
 func revisionAt(t *testing.T, repo string, below int) string {
 	t.Helper()
 	out, err := outputCmd(repo, "git", "rev-parse", "HEAD~"+strconv.Itoa(below))
+	require.NoError(t, err)
+	return strings.TrimSpace(string(out))
+}
+
+// revisionOf returns the SHA the given revision expression resolves to.
+func revisionOf(t *testing.T, repo string, expression string) string {
+	t.Helper()
+	out, err := outputCmd(repo, "git", "rev-parse", expression)
 	require.NoError(t, err)
 	return strings.TrimSpace(string(out))
 }
@@ -342,6 +347,16 @@ func commitFile(t *testing.T, repo string, file string, content int) {
 	require.NoError(t, os.WriteFile(filepath.Join(repo, file), []byte(strconv.Itoa(content)), 0o644))
 	require.NoError(t, runCmd(repo, "git", "add", "-A"))
 	require.NoError(t, runCmd(repo, "git", "commit", "-m", file+" "+strconv.Itoa(content)))
+}
+
+// commitAppFile writes the content to the file of the given application
+// directory and commits it.
+func commitAppFile(t *testing.T, repo string, dir string, content string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, dir), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, dir, "f.txt"), []byte(content), 0o644))
+	require.NoError(t, runCmd(repo, "git", "add", "-A"))
+	require.NoError(t, runCmd(repo, "git", "commit", "-m", dir+" "+content))
 }
 
 // newTestNativeClient returns the client of a repository as the concrete type,
@@ -710,25 +725,12 @@ func Test_nativeGitClient_FirstDiffTree_LongWalk(t *testing.T) {
 }
 
 // Test_nativeGitClient_FirstDiffTree_MergeAndRootCommits pins that a commit
-// git reports no changed files for is never the answer: a merge commit, a root
-// commit, and an empty commit are passed over instead of ending the walk.
-func Test_nativeGitClient_FirstDiffTree_MergeAndRootCommits(t *testing.T) {
-	origin := t.TempDir()
-	require.NoError(t, runCmd(origin, "git", "init", "--initial-branch=master"))
-	require.NoError(t, runCmd(origin, "git", "config", "user.email", "test@example.com"))
-	require.NoError(t, runCmd(origin, "git", "config", "user.name", "test"))
-	write := func(dir, content string) {
-		require.NoError(t, os.MkdirAll(filepath.Join(origin, dir), 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(origin, dir, "f.txt"), []byte(content), 0o644))
-		require.NoError(t, runCmd(origin, "git", "add", "-A"))
-		require.NoError(t, runCmd(origin, "git", "commit", "-m", dir+" "+content))
-	}
-	write("app0", "root")
-	write("app1", "wanted")
-	require.NoError(t, runCmd(origin, "git", "checkout", "-b", "side", "HEAD~1"))
-	write("app2", "side")
-	require.NoError(t, runCmd(origin, "git", "checkout", "master"))
-	require.NoError(t, runCmd(origin, "git", "merge", "--no-ff", "-m", "merge", "side"))
+// git reports no changed files for is never the answer: a root and an empty commit
+// are passed over instead of ending the walk.
+func Test_nativeGitClient_FirstDiffTree_EmptyAndRootCommits(t *testing.T) {
+	origin := initTestRepo(t)
+	commitAppFile(t, origin, "app0", "root")
+	commitAppFile(t, origin, "app1", "wanted")
 	require.NoError(t, runCmd(origin, "git", "commit", "--allow-empty", "-m", "empty"))
 
 	client := newTestClient(t, origin)
@@ -740,7 +742,7 @@ func Test_nativeGitClient_FirstDiffTree_MergeAndRootCommits(t *testing.T) {
 	out, err := outputCmd(origin, "git", "rev-list", "--first-parent", "HEAD")
 	require.NoError(t, err)
 	revisions := strings.Fields(string(out))
-	require.Len(t, revisions, 4)
+	require.Len(t, revisions, 3)
 
 	// The empty commit, the merge and the root commit all report no changed
 	// files, so the only revision that can answer is the one that wrote app1.
@@ -748,7 +750,88 @@ func Test_nativeGitClient_FirstDiffTree_MergeAndRootCommits(t *testing.T) {
 		return len(files) > 0
 	})
 	require.NoError(t, err)
-	assert.Equal(t, revisions[2], revision)
+	assert.Equal(t, revisions[1], revision)
+}
+
+// Test_nativeGitClient_FirstDiffTree_MergeCommitOneParentChanged covers a
+// merge that carried the commits of a side branch over without adding
+// anything of its own: its tree is the tree of its second parent, so it
+// differs from its first parent by the files the side branch changed and from
+// its second parent by nothing at all.
+func Test_nativeGitClient_FirstDiffTree_MergeCommitOneParentChanged(t *testing.T) {
+	origin := initTestRepo(t)
+	commitAppFile(t, origin, "app0", "root")
+	require.NoError(t, runCmd(origin, "git", "checkout", "-b", "side"))
+	commitAppFile(t, origin, "app1", "side")
+	require.NoError(t, runCmd(origin, "git", "checkout", "master"))
+	require.NoError(t, runCmd(origin, "git", "merge", "--no-ff", "-m", "merge", "side"))
+
+	client := newTestClient(t, origin)
+	require.NoError(t, client.Fetch(""))
+
+	// The merge, the commit of the side branch below it and the root commit
+	// the two branches share, newest first.
+	merge := revisionOf(t, origin, "master")
+	revisions := []string{merge, revisionOf(t, origin, "side"), revisionOf(t, origin, "master^1")}
+
+	files, err := client.DiffTree(merge)
+	require.NoError(t, err)
+	assert.Empty(t, files, "git reports no changed files for a merge commit")
+
+	var seen [][]string
+	revision, err := client.FirstDiffTree(revisions, acceptPath("app1/f.txt", &seen))
+	require.NoError(t, err)
+	assert.Equal(t, revisions[0], revision, "expected the merge commit to be the answer")
+	assert.Equal(t, [][]string{{"app1/f.txt"}}, seen,
+		"the filter is not called for the merge, which reports no changed files")
+}
+
+// Test_nativeGitClient_FirstDiffTree_MergeCommitBothParentsChanged covers a
+// merge of two branches that both moved on: it differs from either of its
+// parents by the files the other branch changed.
+func Test_nativeGitClient_FirstDiffTree_MergeCommitBothParentsChanged(t *testing.T) {
+	origin := initTestRepo(t)
+	commitAppFile(t, origin, "app0", "root")
+	commitAppFile(t, origin, "app1", "master")
+	require.NoError(t, runCmd(origin, "git", "checkout", "-b", "side", "HEAD~1"))
+	commitAppFile(t, origin, "app2", "side")
+	require.NoError(t, runCmd(origin, "git", "checkout", "master"))
+	require.NoError(t, runCmd(origin, "git", "merge", "--no-ff", "-m", "merge", "side"))
+
+	client := newTestClient(t, origin)
+	require.NoError(t, client.Fetch(""))
+
+	// The merge, the commit of the side branch, the commit of master the side
+	// branch forked off before, and the root commit, newest first.
+	merge := revisionOf(t, origin, "master")
+	revisions := []string{
+		merge,
+		revisionOf(t, origin, "side"),
+		revisionOf(t, origin, "master^1"),
+		revisionOf(t, origin, "master^1^"),
+	}
+
+	files, err := client.DiffTree(merge)
+	require.NoError(t, err)
+	assert.Empty(t, files, "git reports no changed files for a merge commit")
+
+	// The file the second parent brought in: the merge differs from its first
+	// parent by it, and is passed over all the same.
+	var seen [][]string
+	revision, err := client.FirstDiffTree(revisions, acceptPath("app2/f.txt", &seen))
+	require.NoError(t, err)
+	assert.Equal(t, revisions[0], revision, "the commit of the side branch answers, and not the merge above it")
+	assert.Equal(t, [][]string{{"app2/f.txt"}}, seen,
+		"the filter is not called for the merge, which reports no changed files")
+
+	// The file the first parent brought in, which the walk reaches past the
+	// commit of the side branch.
+	seen = nil
+	revision, err = client.FirstDiffTree(revisions, acceptPath("app1/f.txt", &seen))
+	require.NoError(t, err)
+	assert.Equal(t, revisions[0], revision, "the commit of master answers, and not the merge above it")
+	assert.Equal(t, [][]string{{"app2/f.txt"}, {"app1/f.txt"}}, seen,
+		"the filter sees the changed files of the revisions down to the answer, and of no other")
 }
 
 // Test_nativeGitClient_FirstDiffTree_ShallowBoundary covers the counterpart of
