@@ -21,12 +21,12 @@ We provide two installation manifests:
 
 * `install.yaml` - with cluster-wide permissions to watch Application
   manifests in any namespece
-* `install-namespaced.yaml` - for a namespaced ArgoCD instance that
-  will watch Application only in the ArgoCD namespace.
+* `install-namespaced.yaml` - for a namespaced Argo CD instance that
+  will watch Application only in the Argo CD namespace.
 
 ### Cluster-wide Installation
 
-Apply the manifest in the ArgoCD namespace:
+Apply the manifest in the Argo CD namespace:
 
 ```
 kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj-labs/argocd-monorepo-controller/refs/heads/stable/manifests/install.yaml
@@ -40,7 +40,7 @@ kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj-labs/argoc
 
 ### Namespaced Installation
 
-Apply the manifest in the ArgoCD namespace:
+Apply the manifest in the Argo CD namespace:
 
 ```
 kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj-labs/argocd-monorepo-controller/refs/heads/stable/manifests/install-namespaced.yaml

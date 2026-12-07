@@ -2,7 +2,7 @@
 
 ## Tracking Change Revisions with Monorepo.
 
-Currently, in Monorepo configurations, ArgoCD cannot accurately track
+Currently, in Monorepo configurations, Argo CD cannot accurately track
 Change Revisions: application state and history contains commits for
 the entire Git repository, not specifically the [Change Revisions](terminology.md#change-revision)
 that are relevant for the specific Application.
@@ -23,11 +23,11 @@ Application users.
 
 ## The Monorepo Controller 
 
-The Monorepo Controller is an add-on component for ArgoCD that
+The Monorepo Controller is an add-on component for Argo CD that
 accurately tracks the commits that actually changed the application
 (Change Revision).
 
-It is a Kubernetes controller which continuously monitors ArgoCD
+It is a Kubernetes controller which continuously monitors Argo CD
 applications and handles changes in their Sync state [Git Revision](terminology.md#git-revision), 
 calculates the commit that actually changed the application and 
 records it in the Application Manifest [Change Revision](terminology.md#change-revision).
@@ -39,7 +39,7 @@ negatively ArgoCD performance or development.
 This will as well allow us to use this controller as sort of
 playground for finding the optimal ways for accurate tracking of
 application changes, so in the future will be able more easily
-incorporate this functionality into Argo-CD itself.
+incorporate this functionality into Argo CD itself.
 
 ## Controller functionality
 
@@ -73,7 +73,7 @@ for the first application source only.
 This [`argocd.argoproj.io/manifest-generate-paths`](https://argo-cd.readthedocs.io/en/latest/operator-manual/high_availability/#manifest-paths-annotation)
 Application annotation specifies which paths whithin the Git 
 repository are used during manifest generation. Use of
-this annotation is used by ArgoCD to avoid unnecessary
+this annotation is used by Argo CD to avoid unnecessary
 regeneration of Application manifests when it is known that 
 they  won't be affected by the changes in the commit.
 
@@ -105,28 +105,28 @@ found.
 
 ## The Controller Components
 
-Currently the ArgoCD Monorepo Controller consists of two components that 
+Currently the Argo CD Monorepo Controller consists of two components that 
 are running in separate pods:
 
 * argocd-monorepo-controller
 * argocd-monorepo-repo-server
 
-The former one is architecturally parallel to the ArgoCD application controller:
+The former one is architecturally parallel to the Argo CD application controller:
 it listens to application events and updates application annotations.
 
-The latter one is parallel to ArgoCD Repo Server: the former component
+The latter one is parallel to Argo CD Repo Server: the former component
 calls it to perform the actual calculation of [Change Revision](terminology.md#change-revision), which
 includes actual checkout of Git repositories and running the `git
 diff` operation.
 
-Both components are supposed to run in the ArgoCD namespace and reuse
-the relevant ArgoCD configuration (such as configuration of Git
+Both components are supposed to run in the Argo CD namespace and reuse
+the relevant Argo CD configuration (such as configuration of Git
 repository connections, list of namespaces to handle applications,
 etc.).
 
 ## Future plans
 
-* Extend Argo-CD UI to display accurate [Change Revisions](terminology.md#change-revision).
+* Extend Argo CD UI to display accurate [Change Revisions](terminology.md#change-revision).
 * We'll try to introduce a more presize method for calculating the
   affected version that will run CM tools/plugins to determine if
   there was a change in manifests.
@@ -135,7 +135,7 @@ etc.).
 As the long-term goal, when the things will stabilize and performance
 will look good, we'll start working on integrating the changes into
 the upstream repository server as well as on extending properly the
-Application CR and integrating the new functionality into the ArgoCD
+Application CR and integrating the new functionality into the Argo CD
 source code.
 
 

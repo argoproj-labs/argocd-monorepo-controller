@@ -4,7 +4,7 @@
 
 ## Introduction
 
-This controller is an ArgoCD addon that accurately tracks last commits
+This controller is an Argo CD addon that accurately tracks last commits
 that actually changed the application (Change Revision). It is useful
 when several Applications are looking at different paths at the same
 repository/branch (monorepos).
@@ -16,7 +16,7 @@ repository/branch (monorepos).
 
 ## How It Works
 
-It is a Kubernetes controller which continuously monitors ArgoCD
+It is a Kubernetes controller which continuously monitors Argo CD
 applications, handles changes in their Sync state [Git Revision](terminology.md#git-revision),
 calculates [Change Revisions](terminology.md#change-revision) and records them in annotations to
 the Application Manifests.
@@ -31,7 +31,7 @@ the original [Proposal](https://github.com/argoproj/argo-cd/issues/23366) for cr
 ## Installation
 
 The controller should be installed into the namespace of an
-existing ArgoCD instance (the `argocd` namespace  in most cases).
+existing Argo CD instance (the `argocd` namespace  in most cases).
 
 One quick way to try it is to use command like this:
 ```
@@ -49,7 +49,7 @@ For additional details see the [notifications configuration guide](install.md).
 ## Development 
 
 The project is based on essencially the same Makefile and other 
-Argocd infrastructure, so Argocd Developer Documentation 
+Argo CD infrastructure, so Argo CD Developer Documentation 
 can be currently used.
 
 One quick way to build and run it locally is:

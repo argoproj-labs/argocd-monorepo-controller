@@ -1,7 +1,7 @@
 # Monorepo Controller Configuration
 
 The configuration parameters, which are specific to the Monorepo Controler
-as well as those, that have to be configured separately from the rest of ArgoCD
+as well as those, that have to be configured separately from the rest of Argo CD
 components, are configured using the `argocd-monorepo-cmd-params-cm` configmap. 
 
 | Key                                       | Default                           | Description                                                        |
@@ -37,7 +37,7 @@ components, are configured using the `argocd-monorepo-cmd-params-cm` configmap.
 | reposerver.incremental.fetch.on.exhaustion | "full-fetch"                     | What an incremental search that ran out of budget does             |
 |-------------------------------------------|-----------------------------------|--------------------------------------------------------------------|
 
-The following parameters reuse ArgoCD configuration from ConfigMaps:
+The following parameters reuse Argo CD configuration from ConfigMaps:
 
 From `argocd-cm`:
 
@@ -207,12 +207,12 @@ The Monorepo Controller installation using kustomize/manifests
 contains Metwork Policies manifest for it's components. 
 
 In the case when your Kubernetes cluster supports Network Policies, but 
-your ArgoCD installation does not use network policies, 
+your Argo CD installation does not use network policies, 
 you must disable them in the manifest or in the kustomize 
 `kustomization.yaml` files.
 
 The Helm Chart, however, has the Network Policies disabled by default
-(in line with the ArgoCD Helm Chart default). If your ArgoCD
+(in line with the Argo CD Helm Chart default). If your Argo CD
 installation uses Network Policies, you should enable Network Policies
 installation using the `global.networkPolicy.create: true` parameter
 in your values.yaml.
