@@ -790,6 +790,7 @@ func Test_nativeGitClient_FirstDiffTree_MergeCommitOneParentChanged(t *testing.T
 // merge of two branches that both moved on: it differs from either of its
 // parents by the files the other branch changed.
 func Test_nativeGitClient_FirstDiffTree_MergeCommitBothParentsChanged(t *testing.T) {
+	cache := &fakeDiffTreeCache{files: map[string][]string{}}
 	origin := initTestRepo(t)
 	commitAppFile(t, origin, "app0", "root")
 	commitAppFile(t, origin, "app1", "master")
@@ -798,7 +799,11 @@ func Test_nativeGitClient_FirstDiffTree_MergeCommitBothParentsChanged(t *testing
 	require.NoError(t, runCmd(origin, "git", "checkout", "master"))
 	require.NoError(t, runCmd(origin, "git", "merge", "--no-ff", "-m", "merge", "side"))
 
-	client := newTestClient(t, origin)
+	client, err := NewClientExt("file://"+origin, t.TempDir(), NopCreds{}, true, false, "", "", WithDiffTreeCache(cache))
+	//client, err := NewClientExt("file://"+origin, t.TempDir(), NopCreds{}, true, false, "", "")
+	require.NoError(t, err)
+	//client := newTestClient(t, origin)
+	require.NoError(t, client.Init())
 	require.NoError(t, client.Fetch(""))
 
 	// The merge, the commit of the side branch, the commit of master the side
@@ -821,8 +826,8 @@ func Test_nativeGitClient_FirstDiffTree_MergeCommitBothParentsChanged(t *testing
 	revision, err := client.FirstDiffTree(revisions, acceptPath("app2/f.txt", &seen))
 	require.NoError(t, err)
 	assert.Equal(t, revisions[0], revision, "the commit of the side branch answers, and not the merge above it")
-	assert.Equal(t, [][]string{{"app2/f.txt"}}, seen,
-		"the filter is not called for the merge, which reports no changed files")
+	assert.Equal(t, [][]string{{"app2/f.txt", "app1/f.txt"}}, seen,
+		"the filter sees the changed files of the revisions down to the answer, and of no other")
 
 	// The file the first parent brought in, which the walk reaches past the
 	// commit of the side branch.
@@ -830,7 +835,7 @@ func Test_nativeGitClient_FirstDiffTree_MergeCommitBothParentsChanged(t *testing
 	revision, err = client.FirstDiffTree(revisions, acceptPath("app1/f.txt", &seen))
 	require.NoError(t, err)
 	assert.Equal(t, revisions[0], revision, "the commit of master answers, and not the merge above it")
-	assert.Equal(t, [][]string{{"app2/f.txt"}, {"app1/f.txt"}}, seen,
+	assert.Equal(t, [][]string{{"app2/f.txt", "app1/f.txt"}}, seen,
 		"the filter sees the changed files of the revisions down to the answer, and of no other")
 }
 

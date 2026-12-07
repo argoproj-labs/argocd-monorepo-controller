@@ -148,7 +148,7 @@ func (m *nativeGitClient) DiffTree(targetRevision string) ([]string, error) {
 // past the answer as the output it has already written into the pipe, which
 // is nothing at all while the walk keeps up with it.
 //
-// git reports no changed files for a merge commit, for a root commit, and for
+// git reports no changed files for a root commit, and for
 // a commit at the boundary of a shallow history, whose parents are missing
 // locally. Such a revision is never the answer, and the filter is not called
 // for it. Note that git also reports no changed files for a revision that is
@@ -242,7 +242,13 @@ func (m *nativeGitClient) firstDiffTreeFromGit(revisions []string, filter func(f
 			return true
 		}
 		if m.useDiffTreeCache {
+			// current, ok := files[revision]
+			// if ok {
+			// 	current = append(current, changed...)
+			// 	files[revision] = current
+			// } else {
 			files[revision] = changed
+			//}
 		}
 		if filter(changed) {
 			answer = revision
@@ -296,12 +302,16 @@ func (m *nativeGitClient) firstDiffTreeFromGit(revisions []string, filter func(f
 // ^@SHA^@\npath/filename^@
 // ^@SHA^@\npath/filename1^@path/filename2^@
 //
+// When there are changes from both parents, there we expect two entries in sequence
+// with the same SHA
+//
 // The function return error if a non-EOF was encountered while
 // reading The boolean return value is true when the scanning was
 // complete and answer was found (visit() returned true)
 func readDiffTrees(out *bufio.Reader, visit func(revision string, files []string) bool) (bool, error) {
 	var (
 		revision  string
+		lastrev   string
 		files     []string
 		wantHash  bool // signal to read revision
 		firstPath bool // signal to read first path
@@ -323,14 +333,20 @@ func readDiffTrees(out *bufio.Reader, visit func(revision string, files []string
 			// the last commit, which closes the commit that was being read.
 			return visit(revision, files), nil
 		case record == "":
-			// after the first separator in the record.
-			if !visit(revision, files) {
-				return true, nil
-			}
-			revision, files = "", nil
+			lastrev = revision
+			revision = ""
 			wantHash = true
 		case wantHash:
 			revision, wantHash, firstPath = record, false, true
+			if lastrev != revision {
+				// SHA changes - we concatenates files
+				// from all the entries with the same SHA
+				if !visit(lastrev, files) {
+					return true, nil
+				}
+				files = nil
+			}
+
 		case revision != "":
 			if firstPath {
 				// The newline that ends the header line of the commit is
