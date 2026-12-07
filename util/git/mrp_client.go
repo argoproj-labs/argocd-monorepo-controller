@@ -119,7 +119,7 @@ func (m *nativeGitClient) DiffTree(targetRevision string) ([]string, error) {
 	}
 
 	var out string
-	out, err = m.runCmd("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", targetRevision)
+	out, err = m.runCmd("diff-tree", "--no-commit-id", "--name-only", "-m", "-r", "-z", targetRevision)
 	if err != nil {
 		return nil, fmt.Errorf("failed to diff %s: %w", targetRevision, err)
 	}

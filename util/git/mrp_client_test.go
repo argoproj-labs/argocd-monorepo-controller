@@ -852,14 +852,6 @@ func Test_nativeGitClient_FirstDiffTree_MergeCommitOneParentChanged(t *testing.T
 			client, _ := newTestClientCaching(t, origin, mode.cached)
 			require.NoError(t, client.Fetch(""))
 
-			// DiffTree, which diffs a revision against its first parent
-			// only, reports nothing for the merge. It is asked before the
-			// walk, which would otherwise have cached the changed files of
-			// the merge for it.
-			files, err := client.DiffTree(merge)
-			require.NoError(t, err)
-			assert.Empty(t, files, "DiffTree reports no changed files for a merge commit")
-
 			var seen [][]string
 			revision, err := client.FirstDiffTree(revisions, acceptPath("app1/f.txt", &seen))
 			require.NoError(t, err)
@@ -900,14 +892,6 @@ func Test_nativeGitClient_FirstDiffTree_MergeCommitBothParentsChanged(t *testing
 		t.Run(mode.name, func(t *testing.T) {
 			client, cache := newTestClientCaching(t, origin, mode.cached)
 			require.NoError(t, client.Fetch(""))
-
-			// DiffTree, which diffs a revision against its first parent
-			// only, reports nothing for the merge. It is asked before the
-			// walk, which would otherwise have cached the changed files of
-			// the merge for it.
-			files, err := client.DiffTree(merge)
-			require.NoError(t, err)
-			assert.Empty(t, files, "DiffTree reports no changed files for a merge commit")
 
 			// The file the second parent brought in.
 			var seen [][]string
