@@ -7,6 +7,7 @@ Both Monorepo Controller and Monorepo Repo Server expose Prometheus metrics
 | Metric                                           | Type      | Description                                                                |
 |--------------------------------------------------|:---------:|----------------------------------------------------------------------------|
 | `monorepo_app_info`                              | gauge     | Information about application.                                             |
+| `monorepo_controller_is_leader`                  | gauge     | Whether this replica holds the leader lease and handles the applications   |
 | `monorepo_app_reconcile`                         | histogram | Application reconciliation performance in seconds.                         |
 | `monorepo_app_queue_length`                      | gauge     | Number of applications waiting to be handled by a worker                   |
 | `monorepo_app_retry_queue_length`                | gauge     | Number of applications waiting for their retry delay to pass               |
@@ -20,6 +21,14 @@ Both Monorepo Controller and Monorepo Repo Server expose Prometheus metrics
 | `monorepo_kubectl_rate_limiter_duration_seconds` | histogram | Kubectl rate limiter latency                                               |
 | `monorepo_kubectl_request_duration_seconds`      | histogram | Request latency in seconds                                                 |
 
+
+!!! note
+    When the controller runs with [several replicas](high_availability.md),
+    every replica reports the per-application metrics, such as
+    `monorepo_app_info`. Adding those up across the replicas counts every
+    application more than once: select a single replica, or take the maximum
+    across them. The metrics which describe the work being done, such as
+    `monorepo_app_queue_length`, are only non-zero on the leader.
 
 ## ArgoCD Monorepo Repo Server Metrics
 

@@ -124,6 +124,12 @@ the relevant ArgoCD configuration (such as configuration of Git
 repository connections, list of namespaces to handle applications,
 etc.).
 
+Each of the components runs as a single pod by default. The
+argocd-monorepo-controller can also be run with several replicas, of
+which only the one holding the leader lease handles the applications
+while the others stand by. See [High
+Availability](high_availability.md).
+
 ## Future plans
 
 * Extend Argo-CD UI to display accurate [Change Revisions](terminology.md#change-revision).

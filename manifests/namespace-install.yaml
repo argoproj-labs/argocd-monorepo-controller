@@ -46,6 +46,14 @@ rules:
   - watch
   - update
   - patch
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - create
+  - update
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -258,6 +266,46 @@ spec:
           valueFrom:
             configMapKeyRef:
               key: controller.retry.jitter
+              name: argocd-monorepo-cmd-params-cm
+              optional: true
+        - name: MONOREPO_CONTROLLER_POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: MONOREPO_CONTROLLER_LEADER_ELECTION
+          valueFrom:
+            configMapKeyRef:
+              key: controller.leader.election.enabled
+              name: argocd-monorepo-cmd-params-cm
+              optional: true
+        - name: MONOREPO_CONTROLLER_LEADER_ELECTION_LEASE_NAME
+          valueFrom:
+            configMapKeyRef:
+              key: controller.leader.election.lease.name
+              name: argocd-monorepo-cmd-params-cm
+              optional: true
+        - name: MONOREPO_CONTROLLER_LEADER_ELECTION_LEASE_NAMESPACE
+          valueFrom:
+            configMapKeyRef:
+              key: controller.leader.election.lease.namespace
+              name: argocd-monorepo-cmd-params-cm
+              optional: true
+        - name: MONOREPO_CONTROLLER_LEADER_ELECTION_LEASE_DURATION
+          valueFrom:
+            configMapKeyRef:
+              key: controller.leader.election.lease.duration
+              name: argocd-monorepo-cmd-params-cm
+              optional: true
+        - name: MONOREPO_CONTROLLER_LEADER_ELECTION_RENEW_DEADLINE
+          valueFrom:
+            configMapKeyRef:
+              key: controller.leader.election.renew.deadline
+              name: argocd-monorepo-cmd-params-cm
+              optional: true
+        - name: MONOREPO_CONTROLLER_LEADER_ELECTION_RETRY_PERIOD
+          valueFrom:
+            configMapKeyRef:
+              key: controller.leader.election.retry.period
               name: argocd-monorepo-cmd-params-cm
               optional: true
         image: quay.io/argoprojlabs/argocd-monorepo-controller:latest

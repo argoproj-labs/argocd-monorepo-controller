@@ -23,6 +23,7 @@ nav:
     - "Configuration Guide": configuration.md
     - "Monorepo Controller Configuration": monorepo_controller_conf.md
     - "Monorepo Repo Server Configuration": monorepo_repo_server_conf.md
+    - "High Availability": high_availability.md
     - Notifications: notifications.md
     - "Metrics": metrics.md
 - "UI Extension": ui-extension.md

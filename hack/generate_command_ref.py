@@ -5,10 +5,10 @@ import os
 import re
 import textwrap
 
-# A flag of the help output: an optional short name, the long name, an optional
-# type and the description, which is separated from the rest by two spaces or
-# more.
-FLAG_RE = re.compile("^\\s*(?:(-\\w,)\\s+)?(--[A-Za-z0-9-]+)(?:\\s(.*))?$")
+# A flag of the help output: an optional short name, the long name, the
+# "[=true|false]" pflag appends to the name of a boolean flag, an optional type
+# and the description, which is separated from the rest by two spaces or more.
+FLAG_RE = re.compile("^\\s*(?:(-\\w,)\\s+)?(--[A-Za-z0-9-]+)(?:\\[=true\\|false\\])?(?:\\s(.*))?$")
 
 # The type names pflag prints for a flag. A first word of the description that
 # is none of them means that the flag has no type, as a boolean flag has.
