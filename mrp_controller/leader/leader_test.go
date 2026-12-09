@@ -136,6 +136,37 @@ func TestConfigValidate(t *testing.T) {
 			errorMsg: "must be greater than the renew deadline",
 		},
 		{
+			// The lease records whole seconds, so the lease the
+			// other replicas see lasts a second and expires
+			// before this replica stops renewing it.
+			name: "lease duration rounded down to the renew deadline",
+			mutate: func(c *Config) {
+				c.LeaseDuration = 1500 * time.Millisecond
+				c.RenewDeadline = 1200 * time.Millisecond
+				c.RetryPeriod = 100 * time.Millisecond
+			},
+			errorMsg: "recorded in the lease as 1s",
+		},
+		{
+			name: "lease duration rounded down to nothing",
+			mutate: func(c *Config) {
+				c.LeaseDuration = 900 * time.Millisecond
+				c.RenewDeadline = 500 * time.Millisecond
+				c.RetryPeriod = 100 * time.Millisecond
+			},
+			errorMsg: "must be at least 1s",
+		},
+		{
+			// Rounding the duration down leaves it greater than
+			// the renew deadline, so the election works.
+			name: "lease duration rounded down but still long enough",
+			mutate: func(c *Config) {
+				c.LeaseDuration = 1500 * time.Millisecond
+				c.RenewDeadline = 900 * time.Millisecond
+				c.RetryPeriod = 100 * time.Millisecond
+			},
+		},
+		{
 			name: "renew deadline too close to the retry period",
 			mutate: func(c *Config) {
 				c.RetryPeriod = c.RenewDeadline

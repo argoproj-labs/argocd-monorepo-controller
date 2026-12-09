@@ -9,7 +9,7 @@ components, are configured using the `argocd-monorepo-cmd-params-cm` configmap.
 | controller.app.resync.period              | disabled by default               | Interval of handling every application again without an event      |
 | controller.event.handling.timeout.seconds | "120"                             | Context deadline for processing a single application event         |
 | controller.leader.election.enabled        | "false"                           | Handle the applications only while holding the leader lease        |
-| controller.leader.election.lease.duration | "15s"                             | Time after which a lease which was not renewed may be taken over   |
+| controller.leader.election.lease.duration | "15s"                             | Time after which a lease which was not renewed may be taken over, rounded down to seconds |
 | controller.leader.election.lease.name     | "argocd-monorepo-controller"      | Name of the lease the controller replicas contend for              |
 | controller.leader.election.lease.namespace | the controller's namespace       | Namespace of the lease the controller replicas contend for         |
 | controller.leader.election.renew.deadline | "10s"                             | Time the leader keeps trying to renew its lease before stepping down |

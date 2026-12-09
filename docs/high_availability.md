@@ -84,7 +84,7 @@ decide how long that takes:
 
 | Parameter                                   | Default | Meaning                                                                    |
 |---------------------------------------------|---------|----------------------------------------------------------------------------|
-| `controller.leader.election.lease.duration` | `"15s"` | How long a lease which is not renewed stays valid                          |
+| `controller.leader.election.lease.duration` | `"15s"` | How long a lease which is not renewed stays valid, rounded down to seconds        |
 | `controller.leader.election.renew.deadline` | `"10s"` | How long the leader keeps trying to renew its lease before it steps down   |
 | `controller.leader.election.retry.period`   | `"2s"`  | How often a replica tries to acquire or to renew the lease                 |
 
@@ -94,6 +94,11 @@ a leader which is briefly slow to answer loses its lease. If you change
 them, keep the lease duration longer than the renew deadline and the
 renew deadline longer than the retry period, the controller refuses to
 start otherwise.
+
+The lease duration is counted in whole seconds, the smallest one being
+`"1s"`. A value such as `"15500ms"` is rounded down to `"15s"`; it is
+that rounded value which has to stay longer than the renew deadline.
+The renew deadline and the retry period are used as they are given.
 
 A replica which loses the lease stops handling applications and
 restarts, so that it contends for the lease again as a standby.

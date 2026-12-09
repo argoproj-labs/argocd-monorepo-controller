@@ -75,7 +75,16 @@ func (c Config) Validate() error {
 		return fmt.Errorf("leader election lease duration (%v), renew deadline (%v) and retry period (%v) must all be positive",
 			c.LeaseDuration, c.RenewDeadline, c.RetryPeriod)
 	}
-	if c.LeaseDuration <= c.RenewDeadline {
+	effective := c.EffectiveLeaseDuration()
+	if effective < time.Second {
+		return fmt.Errorf("leader election lease duration (%v) must be at least 1s: the lease records whole seconds only, so a shorter duration is recorded as an expired lease and every replica takes the leadership at the same time",
+			c.LeaseDuration)
+	}
+	if effective <= c.RenewDeadline {
+		if effective != c.LeaseDuration {
+			return fmt.Errorf("leader election lease duration (%v), which is recorded in the lease as %v because it holds whole seconds only, must be greater than the renew deadline (%v)",
+				c.LeaseDuration, effective, c.RenewDeadline)
+		}
 		return fmt.Errorf("leader election lease duration (%v) must be greater than the renew deadline (%v)",
 			c.LeaseDuration, c.RenewDeadline)
 	}
@@ -84,6 +93,14 @@ func (c Config) Validate() error {
 			c.RenewDeadline, minRenewDeadline, c.RetryPeriod, leaderelection.JitterFactor)
 	}
 	return nil
+}
+
+// EffectiveLeaseDuration returns the lease duration as it is actually honored.
+// The Lease object records whole seconds only, so a duration which is not a
+// multiple of a second is rounded down, both when the leader records it and
+// when the other replicas decide whether the lease has expired.
+func (c Config) EffectiveLeaseDuration() time.Duration {
+	return c.LeaseDuration.Truncate(time.Second)
 }
 
 // DefaultIdentity returns the identity under which this process takes part in
@@ -156,6 +173,11 @@ func New(kubeclientset kubernetes.Interface, config Config, callbacks Callbacks,
 	}
 	if !config.Enabled {
 		return nil, errors.New("cannot create a leader elector while the leader election is disabled")
+	}
+
+	if effective := config.EffectiveLeaseDuration(); effective != config.LeaseDuration {
+		log.Warnf("The leader election lease duration %v is recorded in the lease as %v, because the lease holds whole seconds only",
+			config.LeaseDuration, effective)
 	}
 
 	e := &Elector{
