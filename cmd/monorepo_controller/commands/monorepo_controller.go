@@ -7,6 +7,7 @@ import (
 
 	mrp "github.com/argoproj/argo-cd/v3/mrp_controller"
 	mrpcontroller "github.com/argoproj/argo-cd/v3/mrp_controller/controller"
+	"github.com/argoproj/argo-cd/v3/mrp_controller/leader"
 
 	"github.com/argoproj/pkg/stats"
 	"github.com/redis/go-redis/v9"
@@ -59,6 +60,7 @@ func NewCommand() *cobra.Command {
 		controllerWorkers           int
 		retryPolicy                 mrpcontroller.RetryPolicy
 		appResyncPeriod             time.Duration
+		leaderElection              leader.Config
 		// argocdToken              string
 		// rootpath                 string
 	)
@@ -77,8 +79,9 @@ func NewCommand() *cobra.Command {
 			vers.LogStartupInfo(
 				"ArgoCD Monorepo Controller",
 				map[string]any{
-					"namespace": namespace,
-					"port":      listenPort,
+					"namespace":      namespace,
+					"port":           listenPort,
+					"leaderElection": leaderElection.Enabled,
 				},
 			)
 
@@ -90,6 +93,18 @@ func NewCommand() *cobra.Command {
 			if appResyncPeriod != 0 && appResyncPeriod < minAppResyncPeriod {
 				log.Fatalf("invalid application resync period %v: must be 0 to disable the resync, or at least %v", appResyncPeriod, minAppResyncPeriod)
 			}
+
+			// The lease lives in the namespace the controller runs in,
+			// unless it was told to use another one.
+			if leaderElection.LeaseNamespace == "" {
+				leaderElection.LeaseNamespace = namespace
+			}
+			if leaderElection.Enabled {
+				identity, err := leader.DefaultIdentity()
+				errors.CheckError(err)
+				leaderElection.Identity = identity
+			}
+			errors.CheckError(leaderElection.Validate())
 
 			config, err := clientConfig.ClientConfig()
 			errors.CheckError(err)
@@ -133,6 +148,7 @@ func NewCommand() *cobra.Command {
 				NumWorkers:             controllerWorkers,
 				RetryPolicy:            retryPolicy,
 				AppResyncPeriod:        appResyncPeriod,
+				LeaderElection:         leaderElection,
 			}
 
 			log.Debug("Starting Monorepo Controller server")
@@ -171,6 +187,15 @@ func NewCommand() *cobra.Command {
 	command.Flags().DurationVar(&retryPolicy.MaxDelay, "retry-max-delay", env.ParseDurationFromEnv("MONOREPO_CONTROLLER_RETRY_MAX_DELAY", mrpcontroller.DefaultRetryMaxDelay, 0, math.MaxInt64), "Upper bound of the delay between the retries of a failed application. The delay is not capped when it is 0 (e.g. 5m)")
 	command.Flags().Float64Var(&retryPolicy.Factor, "retry-backoff-factor", env.ParseFloat64FromEnv("MONOREPO_CONTROLLER_RETRY_BACKOFF_FACTOR", mrpcontroller.DefaultRetryBackoffFactor, 1, math.MaxFloat64), "Multiplier applied to the retry delay after every attempt")
 	command.Flags().Float64Var(&retryPolicy.Jitter, "retry-jitter", env.ParseFloat64FromEnv("MONOREPO_CONTROLLER_RETRY_JITTER", mrpcontroller.DefaultRetryJitter, 0, 1), "Fraction by which the retry delay is randomized, so that the applications which failed together are not all retried at once")
+
+	// Leader election, which lets more than one replica of the controller
+	// run with only the leader handling the applications
+	command.Flags().BoolVar(&leaderElection.Enabled, "leader-election", env.ParseBoolFromEnv("MONOREPO_CONTROLLER_LEADER_ELECTION", false), "Handle the applications only while holding the leader lease, so that the controller can be run with more than one replica. Required when more than one replica is run")
+	command.Flags().StringVar(&leaderElection.LeaseName, "leader-election-lease-name", env.StringFromEnv("MONOREPO_CONTROLLER_LEADER_ELECTION_LEASE_NAME", common.DefaultMonorepoControllerLeaseName), "Name of the Lease the controller replicas contend for")
+	command.Flags().StringVar(&leaderElection.LeaseNamespace, "leader-election-lease-namespace", env.StringFromEnv("MONOREPO_CONTROLLER_LEADER_ELECTION_LEASE_NAMESPACE", ""), "Namespace of the Lease the controller replicas contend for. Defaults to the namespace the controller runs in")
+	command.Flags().DurationVar(&leaderElection.LeaseDuration, "leader-election-lease-duration", env.ParseDurationFromEnv("MONOREPO_CONTROLLER_LEADER_ELECTION_LEASE_DURATION", common.DefaultMonorepoControllerLeaseDuration, time.Millisecond, math.MaxInt64), "Time after which a leader lease which was not renewed may be taken over by another replica (e.g. 15s)")
+	command.Flags().DurationVar(&leaderElection.RenewDeadline, "leader-election-renew-deadline", env.ParseDurationFromEnv("MONOREPO_CONTROLLER_LEADER_ELECTION_RENEW_DEADLINE", common.DefaultMonorepoControllerRenewDeadline, time.Millisecond, math.MaxInt64), "Time the leader keeps trying to renew its lease before it gives up the leadership. Must be shorter than the lease duration (e.g. 10s)")
+	command.Flags().DurationVar(&leaderElection.RetryPeriod, "leader-election-retry-period", env.ParseDurationFromEnv("MONOREPO_CONTROLLER_LEADER_ELECTION_RETRY_PERIOD", common.DefaultMonorepoControllerRetryPeriod, time.Millisecond, math.MaxInt64), "Interval between the attempts to acquire or renew the leader lease (e.g. 2s)")
 
 	// cacheSrc = servercache.AddCacheFlagsToCmd(command, cacheutil.Options{
 	// 	OnClientCreated: func(client *redis.Client) {
