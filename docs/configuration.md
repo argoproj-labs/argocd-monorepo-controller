@@ -104,9 +104,8 @@ If your applications have complex manifest generation or large Git repositories,
 you may need to increase this timeout. Conversely, you can decrease it if you
 want faster timeout on problematic events.
 
-Edit the value of the `controller.event.handling.timeout` parameter in the
-ConfigMap `argocd-monorepo-cmd-params-cm`. The value should be a valid Go duration
-string (e.g., `5m`, `30s`, `1h`).
+Edit the value of the `controller.event.handling.timeout.seconds` parameter in the
+ConfigMap `argocd-monorepo-cmd-params-cm`. 
 
 **Example:**
 ```yaml
@@ -115,7 +114,7 @@ kind: ConfigMap
 metadata:
   name: argocd-monorepo-cmd-params-cm
 data:
-  controller.event.handling.timeout: "5m"
+  controller.event.handling.timeout.seconds: "300"
 ```
 
 ## Configure the application resync period
