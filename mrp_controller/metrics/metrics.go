@@ -159,6 +159,11 @@ var (
 		Help: "Number of applications waiting for their retry delay to pass.",
 	}, []string{"hostname"})
 
+	isLeaderGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "monorepo_controller_is_leader",
+		Help: "Whether this controller replica currently holds the leader lease and handles the applications. Always 1 when the leader election is disabled.",
+	}, []string{"hostname"})
+
 	appRetryCounter = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "monorepo_app_retry_total",
@@ -229,6 +234,7 @@ func NewMetricsServer(addr string, appLister applister.ApplicationLister, appFil
 	registry.MustRegister(resourceEventsNumberGauge)
 	registry.MustRegister(queueLengthGauge)
 	registry.MustRegister(retryQueueLengthGauge)
+	registry.MustRegister(isLeaderGauge)
 	registry.MustRegister(appRetryCounter)
 	registry.MustRegister(appRetryExhaustedCounter)
 
@@ -315,6 +321,16 @@ func (m *MetricsServer) QueueLengthGauge() prometheus.Gauge {
 // retry delay to pass. They are not counted by the application queue length.
 func (m *MetricsServer) SetRetryQueueLength(length int) {
 	retryQueueLengthGauge.WithLabelValues(m.hostname).Set(float64(length))
+}
+
+// SetLeader records whether this replica currently holds the leader lease and
+// is the one handling the applications.
+func (m *MetricsServer) SetLeader(isLeader bool) {
+	value := 0.0
+	if isLeader {
+		value = 1.0
+	}
+	isLeaderGauge.WithLabelValues(m.hostname).Set(value)
 }
 
 // IncAppRetry counts a retry scheduled for an application whose handling

@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"context"
 	"fmt"
 	"math"
 	"time"
@@ -143,13 +142,11 @@ func NewCommand() *cobra.Command {
 			changeRevisionServer := mrp.NewMRPServer(ctx, changeRevisionServerOpts)
 			log.Debug("Initializing Monorepo Controller server")
 			changeRevisionServer.Init(ctx)
-			for {
-				log.Debug("Running Monorepo controllerserver")
-				ctx, cancel := context.WithCancel(ctx)
-				changeRevisionServer.Run(ctx)
-				log.Debug("Change revision controller server finished")
-				cancel()
+			log.Debug("Running Monorepo Controller server")
+			if err := changeRevisionServer.Run(ctx); err != nil {
+				log.Fatalf("Monorepo Controller server stopped: %v", err)
 			}
+			log.Info("Monorepo Controller server stopped")
 		},
 	}
 
