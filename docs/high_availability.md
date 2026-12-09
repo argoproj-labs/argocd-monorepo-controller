@@ -14,7 +14,7 @@ Which replica is the leader is decided through a Kubernetes
 [lease](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#lease-v1-coordination-k8s-io)
 resource the replicas contend for.
 
-!!! important
+!!! Note
     Running more than one replica without enabling the leader election
     is not supported. Every replica would handle every application at
     the same time, making the controller and the Monorepo Repo Server
@@ -26,6 +26,12 @@ Set `controller.leader.election.enabled` to `"true"` in the
 `argocd-monorepo-cmd-params-cm` ConfigMap, give the controller more
 than one replica and restart it, so that it picks the new parameter
 up.
+
+!!! Note
+    Do not use a rolling restart for this transition: an existing
+    pod with leader election disabled would continue handling
+    applications alongside the newly elected leader.
+
 
 Two replicas are enough for a failover; further replicas only add more
 standbys. When the controller is installed with the
