@@ -81,6 +81,10 @@ var ErrLostLeadership = errors.New("lost the leader lease")
 // may already have taken the lease over.
 const controllerShutdownTimeout = 5 * time.Second
 
+// metricsShutdownTimeout bounds how long the shutdown waits for the requests
+// to the metrics server to be answered.
+const metricsShutdownTimeout = 2 * time.Second
+
 /*type handlerSwitcher struct {
 	handler              http.Handler
 	urlToHandler         map[string]http.Handler
@@ -185,6 +189,8 @@ func (a *MRPServer) Run(ctx context.Context /* lns *Listeners*/) error {
 		return errors.New("timed out waiting for the application cache to sync")
 	}
 
+	defer a.stopMetricsServer()
+
 	if !a.LeaderElection.Enabled {
 		log.Info("Leader election is disabled, handling the applications unconditionally")
 		a.metricsServer.SetLeader(true)
@@ -192,44 +198,65 @@ func (a *MRPServer) Run(ctx context.Context /* lns *Listeners*/) error {
 		return nil
 	}
 
-	return a.runElected(ctx)
+	return runWhileLeading(ctx, a.KubeClientset, a.LeaderElection, a.metricsServer, a.RunController)
 }
 
-// runElected contends for the leader lease and handles the applications for as
-// long as this replica holds it.
-func (a *MRPServer) runElected(ctx context.Context) error {
-	var heldLeadership atomic.Bool
+// runWhileLeading contends for the leader lease and calls handleApps for as
+// long as this replica holds it. handleApps is expected to return once the
+// context it is given is done.
+func runWhileLeading(ctx context.Context, kubeclientset kubernetes.Interface, config leader.Config, metrics leader.Metrics, handleApps func(context.Context)) error {
+	// The election deliberately does not end with ctx: when the controller
+	// is asked to shut down, the lease may only be given up once the
+	// applications are no longer being handled, otherwise the replica
+	// which takes the lease over starts while this one is still working.
+	// That order is what the shutdown below arranges.
+	electionCtx, stopElection := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopElection()
+
+	var startedLeading atomic.Bool
 	controllerStopped := make(chan struct{})
 
-	elector, err := leader.New(a.KubeClientset, a.LeaderElection, leader.Callbacks{
+	elector, err := leader.New(kubeclientset, config, leader.Callbacks{
 		OnStartedLeading: func(leaderCtx context.Context) {
-			// leaderCtx is cancelled when the leadership ends,
-			// which stops handling the applications.
 			defer close(controllerStopped)
-			a.RunController(leaderCtx)
+			startedLeading.Store(true)
+			controllerCtx, cancel := withShutdown(leaderCtx, ctx)
+			defer cancel()
+			handleApps(controllerCtx)
 		},
-		OnStoppedLeading: func() { heldLeadership.Store(true) },
-	}, leader.WithMetrics(a.metricsServer))
+	}, leader.WithMetrics(metrics))
 	if err != nil {
 		return err
 	}
 
-	elector.Run(ctx)
+	// The election ended on its own, for example because the lease was
+	// lost, when this is closed before ctx is done.
+	electionEnded := make(chan struct{})
+	defer close(electionEnded)
 
-	if !heldLeadership.Load() {
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-electionEnded:
+			return
+		}
+		log.Info("Shutting down, stopping the handling of the applications")
+		if startedLeading.Load() {
+			waitForController(controllerStopped)
+		}
+		// The lease may be given up now that nothing is acting on it.
+		stopElection()
+	}()
+
+	elector.Run(electionCtx)
+
+	if !startedLeading.Load() {
 		// The lease was never held, so nothing was started which has
 		// to be stopped now.
 		log.Info("Stopped contending for the leader lease")
 		return nil
 	}
-
-	// Give the queue and the workers the chance to stop before the process
-	// goes away.
-	select {
-	case <-controllerStopped:
-	case <-time.After(controllerShutdownTimeout):
-		log.Warn("Timed out waiting for the handling of the applications to stop")
-	}
+	waitForController(controllerStopped)
 
 	// A leadership which ends while the controller is shutting down anyway
 	// is not a failure.
@@ -237,6 +264,41 @@ func (a *MRPServer) runElected(ctx context.Context) error {
 		return nil
 	}
 	return ErrLostLeadership
+}
+
+// withShutdown returns a context which is done when the leadership ends or
+// when the controller is asked to shut down. The two cannot simply be the same
+// context: the work the leadership guards has to stop before the lease which
+// guards it is given up.
+func withShutdown(leaderCtx, shutdownCtx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(leaderCtx)
+	go func() {
+		select {
+		case <-shutdownCtx.Done():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
+// waitForController waits, for a bounded time, until the applications are no
+// longer being handled.
+func waitForController(controllerStopped <-chan struct{}) {
+	select {
+	case <-controllerStopped:
+	case <-time.After(controllerShutdownTimeout):
+		log.Warn("Timed out waiting for the handling of the applications to stop")
+	}
+}
+
+// stopMetricsServer stops serving the metrics and the health check endpoint.
+func (a *MRPServer) stopMetricsServer() {
+	ctx, cancel := context.WithTimeout(context.Background(), metricsShutdownTimeout)
+	defer cancel()
+	if err := a.metricsServer.Shutdown(ctx); err != nil {
+		log.Warnf("Failed to stop the metrics server: %v", err)
+	}
 }
 
 // startMetricsServer configures and starts serving the metrics and the health

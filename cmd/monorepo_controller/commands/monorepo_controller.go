@@ -3,6 +3,9 @@ package commands
 import (
 	"fmt"
 	"math"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	mrp "github.com/argoproj/argo-cd/v3/mrp_controller"
@@ -70,7 +73,8 @@ func NewCommand() *cobra.Command {
 		Long:              "The ArgoCD Monorepo Controller is a service that listens for application events and updates the application's revision in the application CRD",
 		DisableAutoGenTag: true,
 		Run: func(c *cobra.Command, _ []string) {
-			ctx := c.Context()
+			ctx, stopSignalHandling := signal.NotifyContext(c.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stopSignalHandling()
 
 			vers := common.GetVersion()
 

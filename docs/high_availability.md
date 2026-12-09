@@ -66,9 +66,15 @@ on the leader and `0` on a replica which stands by. See
 
 ## Failover
 
-When the leader goes away, its lease stops being renewed, and a
-standby replica takes it over once the lease has expired. Three
-parameters decide how long that takes:
+A leader which is shut down in an orderly way, as it is during an
+upgrade, a scale down or the draining of a node, finishes the
+applications it is busy with, gives its lease up and lets a standby
+replica take over within a couple of seconds.
+
+A leader which disappears abruptly, or which loses contact with the
+Kubernetes API server, stops renewing its lease instead, and a standby
+replica takes the lease over once it has expired. Three parameters
+decide how long that takes:
 
 | Parameter                                   | Default | Meaning                                                                    |
 |---------------------------------------------|---------|----------------------------------------------------------------------------|
