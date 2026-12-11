@@ -204,10 +204,8 @@ func New(kubeclientset kubernetes.Interface, config Config, callbacks Callbacks,
 		LeaseDuration: config.LeaseDuration,
 		RenewDeadline: config.RenewDeadline,
 		RetryPeriod:   config.RetryPeriod,
-		// The lease is given up as soon as the process shuts down
-		// gracefully, so that a standby replica takes over without
-		// waiting for the lease to expire.
-		ReleaseOnCancel: true,
+		// not releasing the lease when context is canceled
+		ReleaseOnCancel: false,
 		Name:            electorName,
 		Callbacks: leaderelection.LeaderCallbacks{
 			OnStartedLeading: e.onStartedLeading,
