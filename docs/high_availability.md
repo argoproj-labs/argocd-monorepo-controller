@@ -90,10 +90,10 @@ decide how long that takes:
 
 Shortening these durations makes the failover faster, at the cost of
 more requests to the Kubernetes API server and of a higher chance that
-a leader which is briefly slow to answer loses its lease. If you change
-them, keep the lease duration longer than the renew deadline and the
-renew deadline longer than the retry period, the controller refuses to
-start otherwise.
+a leader which is briefly slow to answer loses its lease. If you
+change them, keep the lease duration longer than the renew deadline
+and the renew deadline longer than the retry period multiplied by the
+jitter factor of 1.2. The controller refuses to start otherwise.
 
 The lease duration is counted in whole seconds, the smallest one being
 `"1s"`. A value such as `"15500ms"` is rounded down to `"15s"`; it is
