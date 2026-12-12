@@ -205,11 +205,9 @@ func (a *MRPServer) Run(ctx context.Context /* lns *Listeners*/) error {
 // long as this replica holds it. handleApps is expected to return once the
 // context it is given is done.
 func runWhileLeading(ctx context.Context, kubeclientset kubernetes.Interface, config leader.Config, metrics leader.Metrics, handleApps func(context.Context)) error {
-	// The election deliberately does not end with ctx: when the controller
-	// is asked to shut down, the lease may only be given up once the
-	// applications are no longer being handled, otherwise the replica
-	// which takes the lease over starts while this one is still working.
-	// That order is what the shutdown below arranges.
+	// The election deliberately does not end with ctx,
+	// when the controller is asked to shut down, we stop participating in
+	// election only when the controller is done
 	electionCtx, stopElection := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopElection()
 
@@ -234,6 +232,7 @@ func runWhileLeading(ctx context.Context, kubeclientset kubernetes.Interface, co
 	electionEnded := make(chan struct{})
 	defer close(electionEnded)
 
+	// shutdown handler
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -244,22 +243,20 @@ func runWhileLeading(ctx context.Context, kubeclientset kubernetes.Interface, co
 		if startedLeading.Load() {
 			waitForController(controllerStopped)
 		}
-		// The lease may be given up now that nothing is acting on it.
+		// Stop participating in election only after we'are
+		// done with the work
 		stopElection()
 	}()
 
 	elector.Run(electionCtx)
 
 	if !startedLeading.Load() {
-		// The lease was never held, so nothing was started which has
-		// to be stopped now.
-		log.Info("Stopped contending for the leader lease")
+		log.Info("The lease was never held, stopped contending for the leader lease")
 		return nil
 	}
 	waitForController(controllerStopped)
 
 	// A leadership which ends while the controller is shutting down anyway
-	// is not a failure.
 	if ctx.Err() != nil {
 		return nil
 	}

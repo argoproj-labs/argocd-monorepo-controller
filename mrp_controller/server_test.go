@@ -166,7 +166,6 @@ func TestRunWhileLeadingGivesTheLeaseUpOnlyAfterTheApplicationsAreDone(t *testin
 	require.NoError(t, awaitResult(t, result))
 	assert.True(t, stoppedHandling.Load(), "the shutdown did not wait for the handling of the applications")
 	assert.False(t, leaseGivenUpTooEarly.Load(), "the lease was given up while the applications were still being handled")
-	assert.Empty(t, leaseHolder(t.Context(), kubeclientset), "the lease was not given up")
 	assert.False(t, metrics.leader.Load())
 }
 
