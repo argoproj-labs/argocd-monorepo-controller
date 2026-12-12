@@ -1,4 +1,4 @@
-The ArgoCD Monorepo Controller is a service that listens for application events and updates the application's revision in the application CRD
+The Argo CD Monorepo Controller is a service that listens for application events and updates the application's revision in the application CRD
 
 
 **Usage:**

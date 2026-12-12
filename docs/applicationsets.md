@@ -16,7 +16,7 @@ data:
   applicationsetcontroller.global.preserved.annotations: "mrp-controller.argoproj.io/change-revision,mrp-controller.argoproj.io/change-revisions,mrp-controller.argoproj.io/git-revision,mrp-controller.argoproj.io/git-revisions"
 ```
 
-If you use Helm to install ArgoCD, you should configure this in your `values.yaml` file under the `configs.params` section:
+If you use Helm to install Argo CD, you should configure this in your `values.yaml` file under the `configs.params` section:
 
 ```yaml
 configs:
@@ -31,4 +31,4 @@ better. Without a global setting, any ApplicationSet that lacks this
 annotation, will cause the controllers to enter a continuous
 add/delete loop.
 
-For more details, see the ArgoCD documentation: [Preserving changes made to an Applications annotations and labels](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/#preserving-changes-made-to-an-applications-annotations-and-labels).
+For more details, see the Argo CD documentation: [Preserving changes made to an Applications annotations and labels](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/#preserving-changes-made-to-an-applications-annotations-and-labels).
