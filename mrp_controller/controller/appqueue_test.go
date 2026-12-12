@@ -381,14 +381,13 @@ func TestKeyedAppQueue_DequeueWaitContextCancellation(t *testing.T) {
 	// Cancel context
 	cancel()
 
-	// Try to receive - might not work due to sync.Cond.Wait limitation
+	// Waiting for an empty queue has to end with the context, so that the
+	// handling of the applications can be stopped.
 	select {
 	case result := <-received:
-		// Context cancellation was detected
 		assert.True(t, result, "should return (nil, false)")
-	case <-time.After(500 * time.Millisecond):
-		// This is expected behavior with sync.Cond - it doesn't interrupt Wait on context cancel
-		// The test validates that we understand this limitation
+	case <-time.After(5 * time.Second):
+		t.Fatal("DequeueWait did not return after the context was cancelled")
 	}
 }
 
@@ -1628,4 +1627,71 @@ func TestWorkerPool_DistinctAppsStillRunInParallel(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Greater(t, maxInFlight, 1, "distinct apps should be processed in parallel")
+}
+
+func TestWorkerPool_StopWaitsForTheWorkers(t *testing.T) {
+	queue := NewKeyedAppQueue()
+	handling := make(chan struct{})
+	release := make(chan struct{})
+	var handlerReturned atomic.Bool
+
+	handler := func(_ context.Context, _ appv1.Application) error {
+		close(handling)
+		<-release
+		handlerReturned.Store(true)
+		return nil
+	}
+
+	pool := NewWorkerPool(queue, 2, handler)
+	queue.Enqueue(createTestApplication("ns", "app"))
+
+	select {
+	case <-handling:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the application was not picked up")
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		pool.Stop()
+		close(stopped)
+	}()
+
+	// Nothing may be handled any more once Stop has returned, so it has to
+	// wait for the application in flight.
+	select {
+	case <-stopped:
+		t.Fatal("Stop returned while an application was still being handled")
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	close(release)
+
+	select {
+	case <-stopped:
+		assert.True(t, handlerReturned.Load(), "Stop returned before the handler did")
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop did not return after the handling finished")
+	}
+}
+
+func TestWorkerPool_StopReturnsWithAnEmptyQueue(t *testing.T) {
+	queue := NewKeyedAppQueue()
+	handler := func(_ context.Context, _ appv1.Application) error { return nil }
+
+	pool := NewWorkerPool(queue, 2, handler)
+	// Let the dequeue loop block on the empty queue.
+	time.Sleep(100 * time.Millisecond)
+
+	stopped := make(chan struct{})
+	go func() {
+		pool.Stop()
+		close(stopped)
+	}()
+
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop did not return while the queue was empty")
+	}
 }

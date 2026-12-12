@@ -8,6 +8,12 @@ components, are configured using the `argocd-monorepo-cmd-params-cm` configmap.
 |-------------------------------------------|-----------------------------------|--------------------------------------------------------------------|
 | controller.app.resync.period              | disabled by default               | Interval of handling every application again without an event      |
 | controller.event.handling.timeout.seconds | "120"                             | Context deadline for processing a single application event         |
+| controller.leader.election.enabled        | "false"                           | Handle the applications only while holding the leader lease        |
+| controller.leader.election.lease.duration | "15s"                             | Time after which a lease which was not renewed may be taken over, rounded down to seconds |
+| controller.leader.election.lease.name     | "argocd-monorepo-controller"      | Name of the lease the controller replicas contend for              |
+| controller.leader.election.lease.namespace | the controller's namespace       | Namespace of the lease the controller replicas contend for         |
+| controller.leader.election.renew.deadline | "10s"                             | Time the leader keeps trying to renew its lease before stepping down |
+| controller.leader.election.retry.period   | "2s"                              | Interval between the attempts to acquire or to renew the lease     |
 | controller.log.level                      | "info"                            | Monorepo Controller log level                                      |
 | controller.log.format                     | "text"                            | Monorepo Controller log format (text or json)                      |
 | controller.metrics.cache.expiration       | disabled by default               | Prometheus metrics cache expiration                                |
@@ -98,9 +104,8 @@ If your applications have complex manifest generation or large Git repositories,
 you may need to increase this timeout. Conversely, you can decrease it if you
 want faster timeout on problematic events.
 
-Edit the value of the `controller.event.handling.timeout` parameter in the
-ConfigMap `argocd-monorepo-cmd-params-cm`. The value should be a valid Go duration
-string (e.g., `5m`, `30s`, `1h`).
+Edit the value of the `controller.event.handling.timeout.seconds` parameter in the
+ConfigMap `argocd-monorepo-cmd-params-cm`. 
 
 **Example:**
 ```yaml
@@ -109,7 +114,7 @@ kind: ConfigMap
 metadata:
   name: argocd-monorepo-cmd-params-cm
 data:
-  controller.event.handling.timeout: "5m"
+  controller.event.handling.timeout.seconds: "300"
 ```
 
 ## Configure the application resync period
@@ -221,6 +226,28 @@ in your values.yaml.
 ## Configuring notifications
 
 See sample triggers and templates in samples/notifications.
+
+## Configuring High Availability
+
+The controller runs as a single pod by default, and no applications
+are handled while that pod is away. To avoid such a gap, run the
+controller with several replicas and enable the leader election, so
+that only one replica at a time handles the applications:
+
+**Example:**
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-monorepo-cmd-params-cm
+data:
+  controller.leader.election.enabled: "true"
+```
+
+Running more than one replica without the leader election is not
+supported. See [High Availability](high_availability.md) for the
+parameters which decide how quickly a standby replica takes over, and
+for the permissions the replicas need.
 
 ## Configuring Failures Handling
 

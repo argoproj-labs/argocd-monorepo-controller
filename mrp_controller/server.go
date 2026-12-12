@@ -2,9 +2,11 @@ package mrp_controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -15,9 +17,9 @@ import (
 
 	repoapiclient "github.com/argoproj/argo-cd/v3/reposerver/apiclient"
 	"github.com/argoproj/argo-cd/v3/util/db"
-	"github.com/argoproj/argo-cd/v3/util/errors"
 
 	mrp_controller "github.com/argoproj/argo-cd/v3/mrp_controller/controller"
+	"github.com/argoproj/argo-cd/v3/mrp_controller/leader"
 	"github.com/argoproj/argo-cd/v3/mrp_controller/metrics"
 
 	appclientset "github.com/argoproj/argo-cd/v3/pkg/client/clientset/versioned"
@@ -39,9 +41,7 @@ type MRPServer struct {
 	applicationClientset appclientset.Interface
 	db                   db.ArgoDB //nolint:all
 	repoClientset        repoapiclient.Clientset
-	// stopCh is the channel which when closed, will shutdown the Event Reporter server
-	stopCh        chan struct{}
-	metricsServer *metrics.MetricsServer
+	metricsServer        *metrics.MetricsServer
 
 	// serviceSet *MRPServerSet
 }
@@ -65,7 +65,25 @@ type MRPServerOpts struct {
 	NumWorkers             int
 	RetryPolicy            mrp_controller.RetryPolicy
 	AppResyncPeriod        time.Duration
+	// LeaderElection decides whether only the replica holding the leader
+	// lease handles the applications, which is what makes running several
+	// replicas of the controller safe.
+	LeaderElection leader.Config
 }
+
+// ErrLostLeadership is returned by Run when this replica gave up the leader
+// lease without being asked to shut down. The process is expected to exit, so
+// that it starts over and contends for the lease again.
+var ErrLostLeadership = errors.New("lost the leader lease")
+
+// controllerShutdownTimeout bounds how long the end of a leadership waits for
+// the applications being handled. It is deliberately short: another replica
+// may already have taken the lease over.
+const controllerShutdownTimeout = 5 * time.Second
+
+// metricsShutdownTimeout bounds how long the shutdown waits for the requests
+// to the metrics server to be answered.
+const metricsShutdownTimeout = 2 * time.Second
 
 /*type handlerSwitcher struct {
 	handler              http.Handler
@@ -98,6 +116,9 @@ func (a *MRPServer) Init(ctx context.Context) {
 	// a.serviceSet = svcSet
 }
 
+// RunController handles the application events until ctx is done. It blocks,
+// and once it returns the queue and the workers handling the applications are
+// stopped.
 func (a *MRPServer) RunController(ctx context.Context) {
 	controllerOpts := mrp_controller.ControllerOpts{
 		EventTimeout: time.Second * time.Duration(a.EventHandlingTimeout),
@@ -105,7 +126,7 @@ func (a *MRPServer) RunController(ctx context.Context) {
 		Retry:        a.RetryPolicy,
 	}
 	controller := mrp_controller.NewMonorepoController(a.appInformer, a.applicationClientset, a.db, a.repoClientset, a.metricsServer, controllerOpts)
-	go controller.Run(ctx)
+	controller.Run(ctx)
 }
 
 // func (a *MRPServer) checkServeErr(name string, err error) {
@@ -143,11 +164,143 @@ func (a *MRPServer) canProcessApp(_ any) bool {
 	return true
 }
 
-// Run runs the API Server
-// We use k8s.io/code-generator/cmd/go-to-protobuf to generate the .proto files from the API types.
-// k8s.io/ go-to-protobuf uses protoc-gen-gogo, which comes from gogo/protobuf (a fork of
-// golang/protobuf).
-func (a *MRPServer) Run(ctx context.Context /* lns *Listeners*/) {
+// Run serves the metrics and handles the applications until ctx is done.
+//
+// When the leader election is enabled the applications are handled only for as
+// long as this replica holds the leader lease; the metrics are served
+// regardless of it, so that every replica stays observable and reports itself
+// as healthy while it stands by.
+//
+// It returns ErrLostLeadership when it stops because the leader lease was
+// lost, and nil when it was asked to shut down.
+func (a *MRPServer) Run(ctx context.Context /* lns *Listeners*/) error {
+	if err := a.startMetricsServer(); err != nil {
+		return err
+	}
+
+	// The informer is started by Init and keeps running on every replica,
+	// leader or not, so that a replica which takes the lease over has an
+	// application cache which is already warm.
+	if !cache.WaitForCacheSync(ctx.Done(), a.appInformer.HasSynced) {
+		if ctx.Err() != nil {
+			log.Info("Shutting down while waiting for the application cache to sync")
+			return nil
+		}
+		return errors.New("timed out waiting for the application cache to sync")
+	}
+
+	defer a.stopMetricsServer()
+
+	if !a.LeaderElection.Enabled {
+		log.Info("Leader election is disabled, handling the applications unconditionally")
+		a.metricsServer.SetLeader(true)
+		a.RunController(ctx)
+		return nil
+	}
+
+	return runWhileLeading(ctx, a.KubeClientset, a.LeaderElection, a.metricsServer, a.RunController)
+}
+
+// runWhileLeading contends for the leader lease and calls handleApps for as
+// long as this replica holds it. handleApps is expected to return once the
+// context it is given is done.
+func runWhileLeading(ctx context.Context, kubeclientset kubernetes.Interface, config leader.Config, metrics leader.Metrics, handleApps func(context.Context)) error {
+	// The election deliberately does not end with ctx,
+	// when the controller is asked to shut down, we stop participating in
+	// election only when the controller is done
+	electionCtx, stopElection := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopElection()
+
+	var startedLeading atomic.Bool
+	controllerStopped := make(chan struct{})
+
+	elector, err := leader.New(kubeclientset, config, leader.Callbacks{
+		OnStartedLeading: func(leaderCtx context.Context) {
+			defer close(controllerStopped)
+			startedLeading.Store(true)
+			controllerCtx, cancel := withShutdown(leaderCtx, ctx)
+			defer cancel()
+			handleApps(controllerCtx)
+		},
+	}, leader.WithMetrics(metrics))
+	if err != nil {
+		return err
+	}
+
+	// The election ended on its own, for example because the lease was
+	// lost, when this is closed before ctx is done.
+	electionEnded := make(chan struct{})
+	defer close(electionEnded)
+
+	// shutdown handler
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-electionEnded:
+			return
+		}
+		log.Info("Shutting down, stopping the handling of the applications")
+		if startedLeading.Load() {
+			waitForController(controllerStopped)
+		}
+		// Stop participating in election only after we'are
+		// done with the work
+		stopElection()
+	}()
+
+	elector.Run(electionCtx)
+
+	if !startedLeading.Load() {
+		log.Info("The lease was never held, stopped contending for the leader lease")
+		return nil
+	}
+	waitForController(controllerStopped)
+
+	// A leadership which ends while the controller is shutting down anyway
+	if ctx.Err() != nil {
+		return nil
+	}
+	return ErrLostLeadership
+}
+
+// withShutdown returns a context which is done when the leadership ends or
+// when the controller is asked to shut down. The two cannot simply be the same
+// context: the work the leadership guards has to stop before the lease which
+// guards it is given up.
+func withShutdown(leaderCtx, shutdownCtx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(leaderCtx)
+	go func() {
+		select {
+		case <-shutdownCtx.Done():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
+// waitForController waits, for a bounded time, until the applications are no
+// longer being handled.
+func waitForController(controllerStopped <-chan struct{}) {
+	select {
+	case <-controllerStopped:
+	case <-time.After(controllerShutdownTimeout):
+		log.Warn("Timed out waiting for the handling of the applications to stop")
+	}
+}
+
+// stopMetricsServer stops serving the metrics and the health check endpoint.
+func (a *MRPServer) stopMetricsServer() {
+	ctx, cancel := context.WithTimeout(context.Background(), metricsShutdownTimeout)
+	defer cancel()
+	if err := a.metricsServer.Shutdown(ctx); err != nil {
+		log.Warnf("Failed to stop the metrics server: %v", err)
+	}
+}
+
+// startMetricsServer configures and starts serving the metrics and the health
+// check endpoint.
+func (a *MRPServer) startMetricsServer() error {
 	// httpS := a.newHTTPServer(ctx, a.ListenPort)
 	// tlsConfig := tls.Config{}
 	// tlsConfig.GetCertificate = func(_ *tls.ClientHelloInfo) (*tls.Certificate, error) {
@@ -155,6 +308,8 @@ func (a *MRPServer) Run(ctx context.Context /* lns *Listeners*/) {
 	// }
 	var appConditions []string
 	var appLabels []string
+	// The health check does not depend on the leadership: a replica which
+	// stands by is healthy and has to stay ready to take the lease over.
 	healthcheck := func(_ *http.Request) error { return nil }
 
 	metricsAddr := fmt.Sprintf("%s:%d", a.ListenHost, a.ListenPort)
@@ -167,25 +322,22 @@ func (a *MRPServer) Run(ctx context.Context /* lns *Listeners*/) {
 		a.db,
 	)
 	if err != nil {
-		log.Fatal("Failed to configure metrics server: %w", err)
+		return fmt.Errorf("failed to configure the metrics server: %w", err)
 	}
 	if a.MetricsCacheExpiration.Seconds() > 0 {
-		err = metricsServer.SetExpiration(a.MetricsCacheExpiration)
-		if err != nil {
-			log.Fatal("Failed to configure metrics cache expiration: %w", err)
+		if err := metricsServer.SetExpiration(a.MetricsCacheExpiration); err != nil {
+			return fmt.Errorf("failed to configure the metrics cache expiration: %w", err)
 		}
 	}
 	a.metricsServer = metricsServer
 
-	go func() { errors.CheckError(a.metricsServer.ListenAndServe()) }()
-	go a.RunController(ctx)
+	go func() {
+		if err := a.metricsServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("Failed to serve the metrics: %v", err)
+		}
+	}()
 
-	if !cache.WaitForCacheSync(ctx.Done(), a.appInformer.HasSynced) {
-		log.Fatal("Timed out waiting for project cache to sync")
-	}
-
-	a.stopCh = make(chan struct{})
-	<-a.stopCh
+	return nil
 }
 
 // Returns a new instance of the Monorepo Controller Server

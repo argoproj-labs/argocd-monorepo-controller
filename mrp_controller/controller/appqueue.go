@@ -253,6 +253,16 @@ func (kq *KeyedAppQueue) reportRetryQueueLength() {
 
 // DequeueWait blocks until an item is available
 func (kq *KeyedAppQueue) DequeueWait(ctx context.Context) (*AppQueueItem, bool) {
+	// A cancelled context does not interrupt the wait on the condition by
+	// itself, so waking the waiters up is what makes the cancellation
+	// noticed by a caller which is waiting for an empty queue to fill.
+	stopWakeup := context.AfterFunc(ctx, func() {
+		kq.mu.Lock()
+		kq.notEmpty.Broadcast()
+		kq.mu.Unlock()
+	})
+	defer stopWakeup()
+
 	kq.mu.Lock()
 	defer kq.mu.Unlock()
 
@@ -344,13 +354,19 @@ type WorkerPool struct {
 	jobChan chan *AppQueueItem
 	ctx     context.Context
 	cancel  context.CancelFunc
+	// stopped is done once the dequeue loop and every worker have
+	// returned, which is what Stop waits for.
+	stopped sync.WaitGroup
 }
 
 func (wp *WorkerPool) dequeueLoop() {
+	// Closing the channel is what ends the workers, so it has to happen on
+	// every way out of the loop.
+	defer close(wp.jobChan)
+
 	for {
 		select {
 		case <-wp.ctx.Done():
-			close(wp.jobChan)
 			return
 		default:
 		}
@@ -368,8 +384,14 @@ func (wp *WorkerPool) dequeueLoop() {
 	}
 }
 
+// Stop ends the handling of the applications. It blocks until the workers have
+// returned, so that nothing is acting on an application any more once it
+// returns. An application being handled is given the chance to notice the
+// cancellation through the context it was given; how long that takes is
+// bounded by the timeout of a single event.
 func (wp *WorkerPool) Stop() {
 	wp.cancel()
+	wp.stopped.Wait()
 }
 
 // AppHandler handles a single application event. The error it returns decides
@@ -387,8 +409,10 @@ func NewWorkerPool(q *KeyedAppQueue, numWorkers int, f AppHandler) *WorkerPool {
 	}
 
 	// Start workers
+	wp.stopped.Add(numWorkers + 1)
 	for i := 0; i < numWorkers; i++ {
 		go func() {
+			defer wp.stopped.Done()
 			for job := range wp.jobChan {
 				log.Debugf("Worker %d: handling app  %q", i, job.Key)
 				err := f(ctx, job.Value)
@@ -396,6 +420,9 @@ func NewWorkerPool(q *KeyedAppQueue, numWorkers int, f AppHandler) *WorkerPool {
 			}
 		}()
 	}
-	go wp.dequeueLoop()
+	go func() {
+		defer wp.stopped.Done()
+		wp.dequeueLoop()
+	}()
 	return wp
 }

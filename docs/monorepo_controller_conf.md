@@ -43,6 +43,20 @@ The Argo CD Monorepo Controller is a service that listens for application events
 | --insecure-skip-tls-verify              |             |                                              | If true, the server's certificate will not be checked for    |
 |                                         |             |                                              | validity. This will make your HTTPS connections insecure     |
 | --kubeconfig                            | string      |                                              | Path to a kube config. Only required if out-of-cluster       |
+| --leader-election                       | bool        | MONOREPO_CONTROLLER_LEADER_ELECTION          | Handle the applications only while holding the leader lease, |
+|                                         |             |                                              | so that the controller can be run with more than one         |
+|                                         |             |                                              | replica. Required when more than one replica is run          |
+| --leader-election-lease-duration        | duration    | MONOREPO_CONTROLLER_LEADER_ELECTION_LEASE_DURATION | Time after which a leader lease which was not renewed may be |
+|                                         |             |                                              | taken over by another replica (e.g. 15s) (default 15s)       |
+| --leader-election-lease-name            | string      | MONOREPO_CONTROLLER_LEADER_ELECTION_LEASE_NAME | Name of the Lease the controller replicas contend for        |
+|                                         |             |                                              | (default "argocd-monorepo-controller")                       |
+| --leader-election-lease-namespace       | string      | MONOREPO_CONTROLLER_LEADER_ELECTION_LEASE_NAMESPACE | Namespace of the Lease the controller replicas contend for.  |
+|                                         |             |                                              | Defaults to the namespace the controller runs in             |
+| --leader-election-renew-deadline        | duration    | MONOREPO_CONTROLLER_LEADER_ELECTION_RENEW_DEADLINE | Time the leader keeps trying to renew its lease before it    |
+|                                         |             |                                              | gives up the leadership. Must be shorter than the lease      |
+|                                         |             |                                              | duration (e.g. 10s) (default 10s)                            |
+| --leader-election-retry-period          | duration    | MONOREPO_CONTROLLER_LEADER_ELECTION_RETRY_PERIOD | Interval between the attempts to acquire or renew the leader |
+|                                         |             |                                              | lease (e.g. 2s) (default 2s)                                 |
 | --logformat                             | string      | MONOREPO_CONTROLLER_LOGFORMAT                | Set the logging format. One of: text,json (default "json")   |
 | --loglevel                              | string      | MONOREPO_CONTROLLER_LOGLEVEL                 | Set the logging level. One of: debug,info,warn,error         |
 |                                         |             |                                              | (default "info")                                             |

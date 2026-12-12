@@ -15,6 +15,11 @@ is not supported.
     If you use ApplicationSet controller it is important to 
 	[configure it to ignore Monorepo Controller Annotations](applicationsets.md)
 
+!!! note
+    The installation runs the Monorepo Controller as a single pod. To
+    run it with several replicas, see
+    [High Availability](high_availability.md).
+
 ## Method 1: Installing using provided plain manifests
 
 We provide two installation manifests: 

@@ -27,4 +27,14 @@ rules:
   - watch
   - update
   - patch
+# The lease the controller replicas contend for when the leader election
+# is enabled
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - create
+  - update
 

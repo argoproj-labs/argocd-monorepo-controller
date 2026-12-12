@@ -124,6 +124,16 @@ the relevant Argo CD configuration (such as configuration of Git
 repository connections, list of namespaces to handle applications,
 etc.).
 
+Each of the components runs as a single pod by default. The
+argocd-monorepo-controller can also be run with several replicas, of
+which only the one holding the leader lease handles the applications
+while the others stand by, see [High
+Availability](high_availability.md). The argocd-monorepo-repo-server
+can be run with several replicas as well; it answers the change
+revision calculation requests it receives through its Kubernetes
+service, so every replica takes a share of the load and no leader
+election is needed for it.
+
 ## Future plans
 
 * Extend Argo CD UI to display accurate [Change Revisions](terminology.md#change-revision).
