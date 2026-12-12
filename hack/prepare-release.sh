@@ -5,6 +5,7 @@
 NEW_TAG="${1}"
 
 set -ue
+shopt -s extglob
 
 if test "${NEW_TAG}" = "" ; then
 	echo "!! Usage: $0 <release tag>" >&2
@@ -22,7 +23,16 @@ VERSION="${NEW_TAG/#v/}"
 echo "VERSION=$VERSION"
 
 # Check whether we are in correct branch of local repository
-RELEASE_BRANCH="release-${VERSION/%-*}"
+
+
+if [[ $VERSION =~ ^0.* ]]; then
+    RELEASE_BRANCH="release-${VERSION/%-*}"
+else
+    RELEASE_BRANCH="release-${VERSION/%.+([0-9])?(-*)}"
+fi
+
+echo RELEASE_BRANCH=$RELEASE_BRANCH
+
 
 currentBranch=$(git branch --show-current)
 if test "$currentBranch" != "${RELEASE_BRANCH}"; then
