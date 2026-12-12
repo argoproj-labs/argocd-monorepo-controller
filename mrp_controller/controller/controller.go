@@ -31,25 +31,21 @@ type ControllerOpts struct {
 }
 
 type monorepoController struct {
-	appBroadcaster AppEventHandler
-	acrService     service.MRPService
-	appQueue       *KeyedAppQueue
-	opts           ControllerOpts
+	appInformer cache.SharedIndexInformer
+	//appBroadcaster AppEventHandler
+	acrService service.MRPService
+	appQueue   *KeyedAppQueue
+	opts       ControllerOpts
 }
 
 func NewMonorepoController(appInformer cache.SharedIndexInformer, applicationClientset appclientset.Interface, db db.ArgoDB, repoClientset repoapiclient.Clientset, metricsServer *metrics.MetricsServer, opts ControllerOpts) MRPController {
-	appBroadcaster := NewAppEventHandler()
-	_, err := appInformer.AddEventHandler(appBroadcaster)
-	if err != nil {
-		log.Error(err)
-	}
 	appQueue := NewKeyedAppQueue(WithRetryPolicy(opts.Retry), WithRetryMetrics(metricsServer))
 	appQueue.SetLengthGauge(metricsServer.QueueLengthGauge())
 	return &monorepoController{
-		appBroadcaster: appBroadcaster,
-		acrService:     service.NewMRPService(applicationClientset, db, repoClientset, metricsServer),
-		appQueue:       appQueue,
-		opts:           opts,
+		appInformer: appInformer,
+		acrService:  service.NewMRPService(applicationClientset, db, repoClientset, metricsServer),
+		appQueue:    appQueue,
+		opts:        opts,
 	}
 }
 
@@ -89,9 +85,17 @@ func (c *monorepoController) Run(ctx context.Context) {
 		return event.Type == watch.Deleted
 	}
 
-	unsubscribe := c.appBroadcaster.Subscribe(enqueueFunc, filterFunc)
-	unsubscribeDeleted := c.appBroadcaster.Subscribe(forgetFunc, deletedFilterFunc)
+	appBroadcaster := NewAppEventHandler()
+	unsubscribe := appBroadcaster.Subscribe(enqueueFunc, filterFunc)
+	unsubscribeDeleted := appBroadcaster.Subscribe(forgetFunc, deletedFilterFunc)
 
+	log.Info("Subscribing to receive application events")
+	_, err := c.appInformer.AddEventHandler(appBroadcaster)
+	if err != nil {
+		log.Errorf("failed to add application event handler: %v", err)
+		return
+	}
+	log.Info("Starting handling application events")
 	wp := NewWorkerPool(c.appQueue, c.opts.NumWorkers, calculateIfPermitted)
 
 	defer func() {
@@ -100,5 +104,5 @@ func (c *monorepoController) Run(ctx context.Context) {
 		wp.Stop()
 	}()
 	<-ctx.Done()
-	logCtx.Debug("got Done event")
+	logCtx.Info("monorepo controller run finished")
 }
