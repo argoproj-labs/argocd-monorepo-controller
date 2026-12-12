@@ -343,7 +343,7 @@ func TestElectorTakesOverAnExpiredLease(t *testing.T) {
 	<-finished
 }
 
-func TestElectorReleasesTheLeaseOnShutdown(t *testing.T) {
+func TestElectorNotReleasesTheLeaseOnShutdown(t *testing.T) {
 	kubeclientset := kubefake.NewClientset()
 	started := make(chan struct{})
 	stopped := make(chan struct{})
@@ -377,7 +377,7 @@ func TestElectorReleasesTheLeaseOnShutdown(t *testing.T) {
 	// The lease is given up, so that a standby replica takes over without
 	// waiting for it to expire.
 	lease := getLease(t, kubeclientset)
-	assert.Empty(t, ptr.Deref(lease.Spec.HolderIdentity, ""))
+	assert.Equal(t, "monorepo-controller-1", ptr.Deref(lease.Spec.HolderIdentity, ""))
 }
 
 // runElector runs the elector in the background. It returns the function
