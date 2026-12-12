@@ -256,7 +256,11 @@ func (kq *KeyedAppQueue) DequeueWait(ctx context.Context) (*AppQueueItem, bool) 
 	// A cancelled context does not interrupt the wait on the condition by
 	// itself, so waking the waiters up is what makes the cancellation
 	// noticed by a caller which is waiting for an empty queue to fill.
-	stopWakeup := context.AfterFunc(ctx, kq.notEmpty.Broadcast)
+	stopWakeup := context.AfterFunc(ctx, func() {
+		kq.mu.Lock()
+		kq.notEmpty.Broadcast()
+		kq.mu.Unlock()
+	})
 	defer stopWakeup()
 
 	kq.mu.Lock()
