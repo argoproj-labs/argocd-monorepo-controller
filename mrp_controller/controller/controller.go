@@ -32,10 +32,9 @@ type ControllerOpts struct {
 
 type monorepoController struct {
 	appInformer cache.SharedIndexInformer
-	//appBroadcaster AppEventHandler
-	acrService service.MRPService
-	appQueue   *KeyedAppQueue
-	opts       ControllerOpts
+	acrService  service.MRPService
+	appQueue    *KeyedAppQueue
+	opts        ControllerOpts
 }
 
 func NewMonorepoController(appInformer cache.SharedIndexInformer, applicationClientset appclientset.Interface, db db.ArgoDB, repoClientset repoapiclient.Clientset, metricsServer *metrics.MetricsServer, opts ControllerOpts) MRPController {
