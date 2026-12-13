@@ -47,9 +47,11 @@ func revisionOf(t *testing.T, repo string, expression string) string {
 
 func newTestClient(t *testing.T, origin string) Client {
 	t.Helper()
-	client, err := NewClientExt("file://"+origin, t.TempDir(), NopCreds{}, true, false, "", "")
+	root := t.TempDir()
+	client, err := NewClientExt("file://"+origin, root, NopCreds{}, true, false, "", "")
 	require.NoError(t, err)
 	require.NoError(t, client.Init())
+	disableAutoMaintenance(t, root)
 	return client
 }
 
@@ -282,6 +284,7 @@ func Test_nativeGitClient_ShallowBoundaries_SharedHistory(t *testing.T) {
 	require.NoError(t, runCmd(origin, "git", "init", "--initial-branch=main"))
 	require.NoError(t, runCmd(origin, "git", "config", "user.email", "test@example.com"))
 	require.NoError(t, runCmd(origin, "git", "config", "user.name", "test"))
+	disableAutoMaintenance(t, origin)
 	for i := 1; i <= 10; i++ {
 		require.NoError(t, os.WriteFile(filepath.Join(origin, "main.txt"), []byte(strconv.Itoa(i)), 0o644))
 		require.NoError(t, runCmd(origin, "git", "add", "-A"))
@@ -331,6 +334,21 @@ func Test_nativeGitClient_ShallowBoundaries_SharedHistory(t *testing.T) {
 	assert.Equal(t, []string{"main.txt"}, files)
 }
 
+// disableAutoMaintenance turns off the background maintenance of a repository
+// under test. Both `git fetch` and `git commit` start `git maintenance run
+// --auto --detach`, which outlives the command that started it: it daemonizes,
+// so the command is reaped while the maintenance goes on writing in the
+// repository. Once a repository holds more commits than
+// maintenance.commit-graph.auto, the maintenance writes a commit graph, and a
+// test whose repository is a t.TempDir() then races its own cleanup, which
+// fails with "directory not empty" when the maintenance re-creates a directory
+// under .git that the cleanup has already removed.
+func disableAutoMaintenance(t *testing.T, repo string) {
+	t.Helper()
+	require.NoError(t, runCmd(repo, "git", "config", "maintenance.auto", "false"))
+	require.NoError(t, runCmd(repo, "git", "config", "gc.auto", "0"))
+}
+
 // initTestRepo creates an empty repository with a committer configured.
 func initTestRepo(t *testing.T) string {
 	t.Helper()
@@ -338,6 +356,7 @@ func initTestRepo(t *testing.T) string {
 	require.NoError(t, runCmd(origin, "git", "init", "--initial-branch=master"))
 	require.NoError(t, runCmd(origin, "git", "config", "user.email", "test@example.com"))
 	require.NoError(t, runCmd(origin, "git", "config", "user.name", "test"))
+	disableAutoMaintenance(t, origin)
 	return origin
 }
 
@@ -687,9 +706,11 @@ func newTestClientCaching(t *testing.T, origin string, cached bool) (Client, *fa
 		cache = &fakeDiffTreeCache{files: map[string][]string{}}
 		opts = append(opts, WithDiffTreeCache(cache))
 	}
-	client, err := NewClientExt("file://"+origin, t.TempDir(), NopCreds{}, true, false, "", "", opts...)
+	root := t.TempDir()
+	client, err := NewClientExt("file://"+origin, root, NopCreds{}, true, false, "", "", opts...)
 	require.NoError(t, err)
 	require.NoError(t, client.Init())
+	disableAutoMaintenance(t, root)
 	return client, cache
 }
 
@@ -958,9 +979,11 @@ func Test_nativeGitClient_FirstDiffTree_ShallowBoundary(t *testing.T) {
 func Test_nativeGitClient_FirstDiffTree_Cache(t *testing.T) {
 	origin := createTestRepo(t, 9)
 	cache := &fakeDiffTreeCache{files: map[string][]string{}}
-	client, err := NewClientExt("file://"+origin, t.TempDir(), NopCreds{}, true, false, "", "", WithDiffTreeCache(cache))
+	root := t.TempDir()
+	client, err := NewClientExt("file://"+origin, root, NopCreds{}, true, false, "", "", WithDiffTreeCache(cache))
 	require.NoError(t, err)
 	require.NoError(t, client.Init())
+	disableAutoMaintenance(t, root)
 	require.NoError(t, client.Fetch(""))
 	revisions := commitRevisions(t, origin)
 
