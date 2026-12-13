@@ -1,5 +1,37 @@
 # Changelog
 
+## v1.0.0-rc1 (2026-12-13)
+
+### Features
+
+- Implement leader election for controller high availability
+- Support Azure DevOps change revision links in the UI plugin (@lucas-szczepaniak)
+
+### Performance improvements
+
+- Implement incremental fetch of the repository history
+- Speed up diff-tree with a single streaming git diff-tree execution
+
+### Fixes
+
+- Handle change revisions which are on merge commits
+- Fix missing application update event because of late subscription
+- Prefix the Helm chart named templates with the chart name (@Ranexia04)
+- Remove bogus version for the argocd binary
+
+### Documentation
+
+- Add the high availability and leader election guide
+- Document the incremental fetch configuration
+- Add a video for a UI plugin demo
+- Use consistent Argo CD naming (@twerthi)
+
+### Other
+
+- Bump golang dependencies
+- Bump base docker image versions
+- Bump golang compiler/runtime to 1.27.5
+
 ## v0.0.9 (2026-10-30)
 
 ### Features

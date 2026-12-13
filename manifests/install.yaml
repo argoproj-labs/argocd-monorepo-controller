@@ -345,7 +345,7 @@ spec:
               key: controller.leader.election.retry.period
               name: argocd-monorepo-cmd-params-cm
               optional: true
-        image: quay.io/argoprojlabs/argocd-monorepo-controller:latest
+        image: quay.io/argoprojlabs/argocd-monorepo-controller:v1.0.0-rc1
         imagePullPolicy: Always
         name: argocd-monorepo-controller
         ports:
@@ -696,7 +696,7 @@ spec:
           value: /helm-working-dir
         - name: HELM_DATA_HOME
           value: /helm-working-dir
-        image: quay.io/argoprojlabs/argocd-monorepo-controller:latest
+        image: quay.io/argoprojlabs/argocd-monorepo-controller:v1.0.0-rc1
         imagePullPolicy: Always
         livenessProbe:
           failureThreshold: 3
